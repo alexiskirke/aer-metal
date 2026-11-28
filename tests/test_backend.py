@@ -399,8 +399,8 @@ def test_unbound_parameters_error(metal):
         metal.run(qc).result()
 
 
-def test_noise_model_rejected(metal):
-    with pytest.raises(NotImplementedError):
+def test_non_noise_model_rejected(metal):
+    with pytest.raises(TypeError):
         metal.run(ghz(2), noise_model=object())
 
 

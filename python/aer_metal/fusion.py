@@ -29,10 +29,16 @@ class FusionConfig:
     threshold: int = 14
     max_qubit: int = 5
     cost_factor: float = 1.8
+    # Aer SuperOpFusion (density matrix with superop/reset ops): superoperators
+    # are fused with the unitaries around them into one superoperator.
+    superop: bool = False
+
+
+_KINDS = FUSIBLE_KINDS
 
 
 def _can_apply(op: Op, max_qubits: int) -> bool:
-    return op.kind in FUSIBLE_KINDS and len(op.all_qubits) <= max_qubits
+    return op.kind in _KINDS and len(op.all_qubits) <= max_qubits
 
 
 def _can_ignore(op: Op) -> bool:
@@ -65,11 +71,33 @@ def _apply_local(U: np.ndarray, mat: np.ndarray, pos: list[int], k: int) -> np.n
     return full @ U
 
 
+def _fuse_superop(ops: list[Op], qset: list[int]) -> Op:
+    """SuperOpFusion::generate_operation_internal: the group's superoperator on
+    ``qset`` (column-stacked: local qubit i at position i (rows) and i + k (columns))."""
+    k = len(qset)
+    local = {q: i for i, q in enumerate(qset)}
+    S = np.eye(1 << (2 * k), dtype=complex)
+    for op in ops:
+        pos = [local[q] for q in op.all_qubits]
+        pos2 = pos + [p + k for p in pos]
+        if op.kind == "superop":
+            S = _apply_local(S, np.asarray(op.data, dtype=complex), pos2, 2 * k)
+        else:
+            M = op.matrix()
+            if not pos:  # global phase cancels in rho
+                continue
+            S = _apply_local(S, np.kron(M.conj(), M), pos2, 2 * k)
+    return Op("superop", qset, S, name="fusion")
+
+
 def fuse_ops(ops: list[Op]) -> Op:
-    """FusionMethod::generate_operation for unitaries: one dense 'mat' op."""
+    """FusionMethod::generate_operation for unitaries: one dense 'mat' op
+    (one 'superop' op if the group holds a superoperator)."""
     qset = sorted({q for op in ops for q in op.all_qubits})
     k = len(qset)
     local = {q: i for i, q in enumerate(qset)}
+    if any(op.kind == "superop" for op in ops):
+        return _fuse_superop(ops, qset)
     if all(op.is_diagonal() for op in ops):
         d = np.ones(1 << k, dtype=complex)
         idx = np.arange(1 << k)
@@ -279,8 +307,17 @@ def _fold_global_phases(ops: list, max_q: int) -> list:
 
 def fuse_circuit(ops: list[Op], num_qubits: int, cfg: FusionConfig) -> list[Op]:
     """Aer's Fusion::optimize_circuit on a flat op list."""
+    global _KINDS
     if not cfg.enable or num_qubits <= cfg.threshold or len(ops) < 2:
         return ops
+    _KINDS = FUSIBLE_KINDS | {"superop"} if cfg.superop else FUSIBLE_KINDS
+    try:
+        return _fuse_circuit(ops, num_qubits, cfg)
+    finally:
+        _KINDS = FUSIBLE_KINDS
+
+
+def _fuse_circuit(ops: list[Op], num_qubits: int, cfg: FusionConfig) -> list[Op]:
     max_q = min(cfg.max_qubit, num_qubits)
     work: list = _fold_global_phases(list(ops), max_q)
     for fuser in (NQubitFusion(1), NQubitFusion(2), CostBasedFusion(cfg.cost_factor)):

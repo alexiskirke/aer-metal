@@ -91,6 +91,17 @@ class MetalStateVector:
             qubits = range(self.num_qubits)
         return self._sv.probabilities([int(q) for q in qubits])
 
+    def reduced_density_matrix(self, qubits) -> np.ndarray:
+        """complex128 reduced density matrix on ``qubits`` (qubits[0] = LSB of the
+        row/column index). GPU reduction for 1-3 qubits, host scan otherwise."""
+        qubits = [int(q) for q in qubits]
+        if 1 <= len(qubits) <= 3:
+            return self._sv.reduced_density_matrix(qubits)
+        from .executor import _density_matrix
+
+        self.synchronize()
+        return _density_matrix(self.view(), self.num_qubits, qubits)
+
     def norm(self) -> float:
         return self._sv.norm()
 
@@ -124,6 +135,43 @@ class MetalStateVector:
         idx = np.asarray(self._sv.sample_sorted(r.tolist()), dtype=np.uint64)
         rng.shuffle(idx)
         return idx
+
+    # -- batched trajectories (B = 2^(num_qubits - nlow), trajectory = high bits) --
+    def copy_tiled(self, src: "MetalStateVector") -> None:
+        """Every trajectory (block of 2^src.num_qubits amplitudes) := src."""
+        self._sv.copy_tiled(src._sv)
+
+    def apply_batched_mat(self, qubits, nlow: int, table, idx, scale) -> None:
+        """Trajectory s: scale[s] * table[idx[s]] on ``qubits``; idx[s] < 0 = skip."""
+        self._sv.apply_batched_mat([int(q) for q in qubits], int(nlow),
+                                   np.ascontiguousarray(table, dtype=np.complex128),
+                                   np.ascontiguousarray(idx, dtype=np.int32),
+                                   np.ascontiguousarray(scale, dtype=np.float64))
+
+    def apply_batched_pauli(self, nlow: int, x, z, phase) -> None:
+        """Trajectory s: phase[s] * X^x[s] Z^z[s]."""
+        self._sv.apply_batched_pauli(int(nlow), np.ascontiguousarray(x, dtype=np.uint64),
+                                     np.ascontiguousarray(z, dtype=np.uint64),
+                                     np.ascontiguousarray(phase, dtype=np.complex128))
+
+    def apply_batched_project(self, nlow: int, qmask: int, pattern) -> None:
+        """Trajectory s: zero amplitudes whose ``qmask`` bits differ from pattern[s]."""
+        self._sv.apply_batched_project(int(nlow), int(qmask),
+                                       np.ascontiguousarray(pattern, dtype=np.uint64))
+
+    def apply_batched_reset(self, qubits, nlow: int, u) -> None:
+        """Trajectory s with u[s] >= 0: reset ``qubits`` (1..4) on the GPU (outcome drawn
+        at u[s], then |0><o| / sqrt(p_o)); u[s] < 0 leaves it unchanged. No host sync."""
+        self._sv.apply_batched_reset([int(q) for q in qubits], int(nlow),
+                                     np.ascontiguousarray(u, dtype=np.float64))
+
+    def batched_rdm(self, qubits, nlow: int) -> np.ndarray:
+        """(B, D, D) reduced density matrices of 1..3 qubits, one per trajectory."""
+        return self._sv.batched_rdm([int(q) for q in qubits], int(nlow))
+
+    def sample_batched(self, nlow: int, u) -> np.ndarray:
+        """One basis index (low ``nlow`` bits) per trajectory at uniforms ``u``."""
+        return self._sv.sample_batched(int(nlow), [float(x) for x in u])
 
     def copy_from(self, other: "MetalStateVector") -> None:
         self._sv.copy_from(other._sv)

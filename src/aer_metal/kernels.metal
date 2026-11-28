@@ -271,6 +271,43 @@ kernel void expval_partial(device const cplx *sv [[buffer(0)]],
 }
 
 // ---------------------------------------------------------------------------
+// Reduced density matrix of K <= 3 target qubits, partial sums:
+//   rho[r][c] = sum_groups psi[base + off(r)] * conj(psi[base + off(c)])
+// Thread t sums groups g = k * T + t, k < p.L (T threads); it writes the upper
+// triangle (r <= c, row-major order) of its partial matrix, D(D+1)/2 complex
+// values. The host adds the partials in double. Used for Kraus-operator
+// probabilities: p_j = Tr(K_j^dag K_j rho) (all j from one pass; Aer computes
+// each norm ||K_j psi||^2 with a separate norm_func pass).
+template <int K>
+kernel void rdm_partial(device const cplx *sv [[buffer(0)]],
+                        constant Params &p [[buffer(1)]],
+                        device float2 *out [[buffer(2)]],
+                        uint2 gid [[thread_position_in_grid]],
+                        uint2 gsz [[threads_per_grid]]) {
+  constexpr int D = 1 << K;
+  constexpr int NT = D * (D + 1) / 2;
+  ulong t = grid_index(gid, gsz);
+  ulong T = ulong(gsz.x) * ulong(gsz.y);
+  float2 acc[NT];
+  for (int i = 0; i < NT; i++) acc[i] = float2(0.0f);
+  for (ulong k = 0; k < p.L; k++) {
+    ulong base = insert_zeros(k * T + t, p);
+    cplx v[D];
+    for (int j = 0; j < D; j++) v[j] = sv[base + target_offset(j, p)];
+    int e = 0;
+    for (int r = 0; r < D; r++)
+      for (int c = r; c < D; c++, e++)
+        // v[r] * conj(v[c])
+        acc[e] += float2(v[r].x * v[c].x + v[r].y * v[c].y, v[r].y * v[c].x - v[r].x * v[c].y);
+  }
+  for (int i = 0; i < NT; i++) out[t * NT + i] = acc[i];
+}
+
+template [[host_name("rdm_partial1")]] kernel void rdm_partial<1>(device const cplx *, constant Params &, device float2 *, uint2, uint2);
+template [[host_name("rdm_partial2")]] kernel void rdm_partial<2>(device const cplx *, constant Params &, device float2 *, uint2, uint2);
+template [[host_name("rdm_partial3")]] kernel void rdm_partial<3>(device const cplx *, constant Params &, device float2 *, uint2, uint2);
+
+// ---------------------------------------------------------------------------
 // Blocked execution (cache blocking, after Aer's chunk-local "blocking
 // qubits" idea, done in threadgroup memory). Each threadgroup loads the
 // 2^B amplitudes whose non-local bits equal its block index, applies a list
@@ -501,4 +538,232 @@ kernel void chunk_sums(device const cplx *sv [[buffer(0)]],
     for (uint i = 0; i < (tgs + 31u) / 32u; i++) t += part[i];
     out[tgid] = t;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Batched trajectories (port of Aer's BatchShotsExecutor kernels,
+// batched_pauli_func / batched Kraus / batched measure in
+// src/simulators/statevector/chunk/thrust_kernels.hpp, modified): B = 2^b
+// trajectories of an nlow-qubit circuit live in one (nlow + b)-qubit vector;
+// trajectory s = index >> nlow. Per-trajectory parameters come from buffers.
+
+// dst[i] = src[i & mask]: every trajectory starts from the same state.
+kernel void tile_copy(device cplx *dst [[buffer(0)]],
+                      device const cplx *src [[buffer(1)]],
+                      constant ulong &mask [[buffer(2)]],
+                      uint2 gid [[thread_position_in_grid]],
+                      uint2 gsz [[threads_per_grid]]) {
+  ulong i = grid_index(gid, gsz);
+  dst[i] = src[i & mask];
+}
+
+// Per-trajectory dense K-qubit matrix: trajectory s applies scale[s] *
+// tab[idx[s]] (row-major D x D), or nothing when idx[s] < 0. p.logS = nlow.
+template <int K>
+kernel void bmat(device cplx *sv [[buffer(0)]],
+                 constant Params &p [[buffer(1)]],
+                 device const cplx *tab [[buffer(2)]],
+                 device const int *idx [[buffer(3)]],
+                 device const float *scale [[buffer(4)]],
+                 uint2 gid [[thread_position_in_grid]],
+                 uint2 gsz [[threads_per_grid]]) {
+  constexpr int D = 1 << K;
+  ulong base = insert_zeros(grid_index(gid, gsz), p) | p.cmask;
+  ulong s = base >> p.logS;
+  int j = idx[s];
+  if (j < 0) return;
+  device const cplx *M = tab + ulong(j) * D * D;
+  float sc = scale[s];
+  cplx v[D];
+  ulong ix[D];
+  for (int c = 0; c < D; c++) {
+    ix[c] = base + target_offset(c, p);
+    v[c] = sv[ix[c]];
+  }
+  for (int r = 0; r < D; r++) {
+    cplx acc = cplx(0.0f, 0.0f);
+    for (int c = 0; c < D; c++) acc += cmul(M[r * D + c], v[c]);
+    sv[ix[r]] = acc * sc;
+  }
+}
+
+template [[host_name("bmat1")]] kernel void bmat<1>(device cplx *, constant Params &, device const cplx *, device const int *, device const float *, uint2, uint2);
+template [[host_name("bmat2")]] kernel void bmat<2>(device cplx *, constant Params &, device const cplx *, device const int *, device const float *, uint2, uint2);
+template [[host_name("bmat3")]] kernel void bmat<3>(device cplx *, constant Params &, device const cplx *, device const int *, device const float *, uint2, uint2);
+template [[host_name("bmat4")]] kernel void bmat<4>(device cplx *, constant Params &, device const cplx *, device const int *, device const float *, uint2, uint2);
+
+// Per-trajectory Pauli X^x Z^z times a complex factor ph (port of
+// batched_pauli_func): psi'[i ^ x] = ph * (-1)^popcount(i & z) * psi[i].
+// One thread per amplitude; with x != 0 the thread whose top x bit is 0 swaps
+// the pair. x = z = 0 just scales the trajectory by ph.
+struct BPauli {
+  ulong x;
+  ulong z;
+  float2 ph;
+  ulong pad;
+};
+
+kernel void bpauli(device cplx *sv [[buffer(0)]],
+                   constant uint &nlow [[buffer(1)]],
+                   device const BPauli *prm [[buffer(2)]],
+                   uint2 gid [[thread_position_in_grid]],
+                   uint2 gsz [[threads_per_grid]]) {
+  ulong i = grid_index(gid, gsz);
+  BPauli q = prm[i >> nlow];
+  if (q.x == 0 && q.z == 0 && q.ph.x == 1.0f && q.ph.y == 0.0f) return;  // identity
+  if (q.x == 0) {
+    cplx a = cmul(q.ph, sv[i]);
+    sv[i] = (popcount(i & q.z) & 1u) ? -a : a;
+    return;
+  }
+  uint h = 63u - clz(q.x);
+  if ((i >> h) & 1ul) return;
+  ulong j = i ^ q.x;
+  cplx a0 = cmul(q.ph, sv[i]);
+  cplx a1 = cmul(q.ph, sv[j]);
+  sv[j] = (popcount(i & q.z) & 1u) ? -a0 : a0;
+  sv[i] = (popcount(j & q.z) & 1u) ? -a1 : a1;
+}
+
+// Per-trajectory projection: keep amplitudes whose `qmask` bits equal pat[s];
+// pat[s] with bit 63 set leaves trajectory s unchanged.
+kernel void bproject(device cplx *sv [[buffer(0)]],
+                     constant uint &nlow [[buffer(1)]],
+                     constant ulong &qmask [[buffer(2)]],
+                     device const ulong *pat [[buffer(3)]],
+                     uint2 gid [[thread_position_in_grid]],
+                     uint2 gsz [[threads_per_grid]]) {
+  ulong i = grid_index(gid, gsz);
+  ulong pt = pat[i >> nlow];
+  if ((pt >> 63) == 0ul && (i & qmask) != pt) sv[i] = cplx(0.0f, 0.0f);
+}
+
+// Per-trajectory reduced density matrix partial sums (K <= 3): thread t
+// serves trajectory s = t >> logS and sums its groups k * T + (t & (T-1)),
+// k < L (T = 2^logS threads per trajectory, G = L * T groups per trajectory).
+// Output: upper triangle per thread like rdm_partial.
+template <int K>
+kernel void brdm_partial(device const cplx *sv [[buffer(0)]],
+                         constant Params &p [[buffer(1)]],
+                         device float2 *out [[buffer(2)]],
+                         uint2 gid [[thread_position_in_grid]],
+                         uint2 gsz [[threads_per_grid]]) {
+  constexpr int D = 1 << K;
+  constexpr int NT = D * (D + 1) / 2;
+  ulong t = grid_index(gid, gsz);
+  ulong T = 1ul << p.logS;
+  ulong s = t >> p.logS, tt = t & (T - 1ul);
+  ulong g0 = s * (p.L * T) + tt;
+  float2 acc[NT];
+  for (int i = 0; i < NT; i++) acc[i] = float2(0.0f);
+  for (ulong k = 0; k < p.L; k++) {
+    ulong base = insert_zeros(g0 + k * T, p);
+    cplx v[D];
+    for (int j = 0; j < D; j++) v[j] = sv[base + target_offset(j, p)];
+    int e = 0;
+    for (int r = 0; r < D; r++)
+      for (int c = r; c < D; c++, e++)
+        acc[e] += float2(v[r].x * v[c].x + v[r].y * v[c].y, v[r].y * v[c].x - v[r].x * v[c].y);
+  }
+  for (int i = 0; i < NT; i++) out[t * NT + i] = acc[i];
+}
+
+template [[host_name("brdm_partial1")]] kernel void brdm_partial<1>(device const cplx *, constant Params &, device float2 *, uint2, uint2);
+template [[host_name("brdm_partial2")]] kernel void brdm_partial<2>(device const cplx *, constant Params &, device float2 *, uint2, uint2);
+template [[host_name("brdm_partial3")]] kernel void brdm_partial<3>(device const cplx *, constant Params &, device float2 *, uint2, uint2);
+
+// ---------------------------------------------------------------------------
+// Batched reset without a host round trip (two passes, then bmat reads the
+// device-side idx / scale written by bselect).
+//
+// bprob_partial<M>: threadgroup t = s * G + g sums |psi|^2 over the 2^logC
+// amplitudes [t * 2^logC, (t + 1) * 2^logC) of trajectory s (G = 2^(nlow - logC)
+// chunks per trajectory), binned by the M outcome bits qbit[0..M-1]; writes
+// out[t * D + o]. The summation order depends only on nlow, never on the batch
+// size, so B = 1 and B = 1024 draw identical outcomes for the same uniforms.
+struct BProb {
+  uint logC;
+  uint pad0;
+  ulong qbit[4];
+};
+
+#define BPROB_TG 256
+
+template <int M>
+kernel void bprob_partial(device const cplx *sv [[buffer(0)]],
+                          constant BProb &p [[buffer(1)]],
+                          device float *out [[buffer(2)]],
+                          uint t [[threadgroup_position_in_grid]],
+                          uint tid [[thread_position_in_threadgroup]],
+                          uint ntg [[threads_per_threadgroup]]) {
+  constexpr int D = 1 << M;
+  threadgroup float sh[BPROB_TG * D];
+  float acc[D];
+  for (int o = 0; o < D; o++) acc[o] = 0.0f;
+  const ulong C = 1ul << p.logC;
+  const ulong base = ulong(t) << p.logC;
+  for (ulong k = tid; k < C; k += ntg) {
+    ulong i = base + k;
+    cplx a = sv[i];
+    float w = a.x * a.x + a.y * a.y;
+    uint o = 0;
+    for (int b = 0; b < M; b++)
+      if (i & p.qbit[b]) o |= 1u << b;
+    for (int c = 0; c < D; c++) acc[c] += (uint(c) == o) ? w : 0.0f;  // no dynamic register index
+  }
+  for (int o = 0; o < D; o++) sh[tid * D + o] = acc[o];
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint st = ntg >> 1; st > 0; st >>= 1) {
+    if (tid < st)
+      for (int o = 0; o < D; o++) sh[tid * D + o] += sh[(tid + st) * D + o];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  if (tid < uint(D)) out[ulong(t) * D + tid] = sh[tid];
+}
+
+template [[host_name("bprob_partial1")]] kernel void bprob_partial<1>(device const cplx *, constant BProb &, device float *, uint, uint, uint);
+template [[host_name("bprob_partial2")]] kernel void bprob_partial<2>(device const cplx *, constant BProb &, device float *, uint, uint, uint);
+template [[host_name("bprob_partial3")]] kernel void bprob_partial<3>(device const cplx *, constant BProb &, device float *, uint, uint, uint);
+template [[host_name("bprob_partial4")]] kernel void bprob_partial<4>(device const cplx *, constant BProb &, device float *, uint, uint, uint);
+
+// bselect: one thread per trajectory s. Sums its G partial histograms, draws
+// the outcome o by inverse CDF at u[s] (Aer's measure_probs sampling: first o
+// with u * total < cum[o]), and writes idx[s] = o, scale[s] = 1 / sqrt(p_o).
+// u[s] < 0 marks an inactive trajectory (idx = -1: bmat leaves it unchanged).
+struct BSel {
+  uint G;
+  uint M;
+};
+
+kernel void bselect(device const float *part [[buffer(0)]],
+                    constant BSel &p [[buffer(1)]],
+                    device const float *u [[buffer(2)]],
+                    device int *idx [[buffer(3)]],
+                    device float *scale [[buffer(4)]],
+                    uint s [[thread_position_in_grid]]) {
+  const float us = u[s];
+  if (us < 0.0f) {
+    idx[s] = -1;
+    scale[s] = 1.0f;
+    return;
+  }
+  const uint D = 1u << p.M;
+  float pr[16];
+  for (uint o = 0; o < 16; o++) pr[o] = 0.0f;
+  for (uint g = 0; g < p.G; g++)
+    for (uint o = 0; o < D; o++) pr[o] += part[(ulong(s) * p.G + g) * D + o];
+  float tot = 0.0f;
+  for (uint o = 0; o < D; o++) tot += pr[o];
+  const float target = us * tot;
+  float cum = 0.0f;
+  uint sel = D - 1;
+  for (uint o = 0; o < D; o++) {
+    cum += pr[o];
+    if (target < cum) {
+      sel = o;
+      break;
+    }
+  }
+  idx[s] = int(sel);
+  scale[s] = rsqrt(max(pr[sel], 1e-30f));
 }

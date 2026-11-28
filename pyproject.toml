@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "aer-metal"
-version = "0.1.0a1"
+version = "0.2.0a1"
 description = "Qiskit Aer's statevector simulator ported to Apple Metal (Apple Silicon GPU, complex64)"
 readme = "README.md"
 requires-python = ">=3.11"

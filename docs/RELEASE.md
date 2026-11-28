@@ -6,7 +6,7 @@ assume the repository root and an **arm64** Python 3.12 virtualenv at `.venv`
 
 ## 1. Prepare
 
-1. Set the version in `pyproject.toml` (`[project] version`) and in
+1. Set the version (currently `0.2.0a1`) in `pyproject.toml` (`[project] version`) and in
    `python/aer_metal/__init__.py` (`__version__`).
 2. Add the release notes to `CHANGELOG.md`.
 3. Run the full test suite on the Mac:
@@ -64,11 +64,18 @@ Twine reads your credentials from `~/.pypirc` or from `TWINE_USERNAME=__token__`
 `TWINE_PASSWORD=<pypi API token>`. A version that has been uploaded cannot be replaced; to
 fix a release, bump the version.
 
-## 6. Tag
+## 6. Tag and GitHub release
+
+Tag the release commit and push the tag (`git tag vX.Y.Z && git push origin vX.Y.Z`).
+Then attach the built files to a GitHub release (0.2.0a1 shown):
 
 ```bash
-git tag vX.Y.Z && git push origin vX.Y.Z
+gh release create v0.2.0a1 --repo alexiskirke/aer-metal --title "aer-metal 0.2.0a1" \
+    --notes-file <(awk '/^## 0.2.0a1/{f=1;next} /^## /{f=0} f' CHANGELOG.md) \
+    dist/aer_metal-0.2.0a1-*.whl dist/aer_metal-0.2.0a1.tar.gz
 ```
+
+Until the package is on PyPI, the README points users to these release files.
 
 ## CI
 

@@ -35,6 +35,18 @@ print(counts)
 assert set(counts) == {"000", "111"} and abs(counts["000"] - 2048) < 200
 sv = metal_statevector(qc.remove_final_measurements(inplace=False))
 print(sv)
+
+from qiskit_aer.noise import NoiseModel, depolarizing_error, ReadoutError
+nm = NoiseModel()
+nm.add_all_qubit_quantum_error(depolarizing_error(1e-3, 1), ["rz", "sx", "x"])
+nm.add_all_qubit_quantum_error(depolarizing_error(1e-2, 2), ["cx"])
+nm.add_all_qubit_readout_error(ReadoutError([[0.98, 0.02], [0.02, 0.98]]))
+backend = MetalSimulator(noise_model=nm)
+res = backend.run(transpile(qc, backend), shots=10000, seed_simulator=1).result()
+counts = res.get_counts()
+print(counts, res.results[0].metadata.get("method"))
+good = counts.get("000", 0) + counts.get("111", 0)
+assert 0.85 * 10000 < good < 0.99 * 10000, good
 PYEOF
   "$WORK/venv/bin/python" readme_example.py
   echo "== OK"

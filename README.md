@@ -1,8 +1,9 @@
 # aer-metal
 
-A GPU statevector simulator for Apple Silicon. It ports the GPU statevector path of
-[Qiskit Aer](https://github.com/Qiskit/qiskit-aer) from CUDA/Thrust to Apple Metal and
-provides it as a Qiskit `BackendV2`. Existing Qiskit code can switch to it by changing one line.
+A GPU quantum circuit simulator for Apple Silicon. It ports the GPU statevector path of
+[Qiskit Aer](https://github.com/Qiskit/qiskit-aer) from CUDA/Thrust to Apple Metal, together
+with Aer's noise simulation (trajectories and density matrix), and provides it as a Qiskit
+`BackendV2`. Existing Qiskit code can switch to it by changing one line.
 
 > **This is not an official Qiskit project.** It is an independent port and is not
 > affiliated with or endorsed by IBM or the Qiskit project.
@@ -24,11 +25,15 @@ If your work depends on amplitudes being accurate below about 1e-6, use Aer on t
 
 ## Install
 
+aer-metal is not on PyPI yet. Install the arm64 wheel attached to a
+[GitHub release](https://github.com/alexiskirke/aer-metal/releases) (it needs an arm64
+Python), for example:
+
 ```bash
-pip install aer-metal              # arm64 wheel; needs an arm64 Python
+pip install aer_metal-0.2.0a1-cp312-abi3-macosx_13_0_arm64.whl   # CPython 3.12 and 3.13
 ```
 
-To build from source (needs Xcode or the Command Line Tools; the Metal kernels are
+or build from source. To build from source (needs Xcode or the Command Line Tools; the Metal kernels are
 compiled at runtime, so the offline Metal compiler is not required):
 
 ```bash
@@ -87,9 +92,84 @@ It also works with the Qiskit primitives:
 - Large states: one GPU buffer holds up to `device.maxBufferLength`. On a 128 GB machine
   that is 33 qubits (64 GiB).
 
-**Not supported:** noise models (raises `NotImplementedError`), methods other than
-`statevector`, `precision="double"`, and the legacy `c_if`. Aer tuning options this
-backend does not know are ignored.
+**Not supported:** methods other than `automatic`, `statevector` and `density_matrix`,
+`precision="double"`, and the legacy `c_if`. Aer tuning options this backend does not
+know are ignored.
+
+## Noise
+
+Pass a `qiskit_aer.noise.NoiseModel` as you would to `AerSimulator`:
+
+```python
+from qiskit_aer.noise import NoiseModel, depolarizing_error, ReadoutError
+from aer_metal import MetalSimulator
+
+nm = NoiseModel()
+nm.add_all_qubit_quantum_error(depolarizing_error(1e-3, 1), ["rz", "sx", "x"])
+nm.add_all_qubit_quantum_error(depolarizing_error(1e-2, 2), ["cx"])
+nm.add_all_qubit_readout_error(ReadoutError([[0.98, 0.02], [0.02, 0.98]]))
+
+backend = MetalSimulator(noise_model=nm)    # instead of: AerSimulator(noise_model=nm)
+counts = backend.run(transpile(qc, backend), shots=10000).result().get_counts()
+```
+
+The noise algorithms are ported from Aer, so results match `AerSimulator` with the same
+noise model within shot noise. They are not bit-identical for the same seed: the random
+numbers are drawn in a different order. With batched trajectories, counts do not depend on
+the batch size.
+
+- `method="automatic"` is the default, as in Aer (in 0.1 it was `statevector`). It picks
+  the density matrix when the circuit has quantum errors, fewer than 30 qubits and more
+  shots than 2^n; otherwise trajectories. Result metadata says which ran: `method`, and
+  `noise` (`ideal`, `readout`, `kraus` or `circuit` for trajectories, `superop` for the
+  density matrix).
+- Trajectory options: `batched_shots_gpu` (default `True`), `batched_shots_gpu_max_qubits`
+  (16), `batched_shots_gpu_max_batch` (default: chosen from the shot count and a 512 MiB
+  budget). Metadata reports `batched_shots`, `batch_size` and `batch_rounds`.
+- `fusion_threshold` and `fusion_max_qubit` default to `None`, meaning a value per method
+  (statevector 14 and 2 with blocking / 5 without; density matrix 7 and 2).
+- `method="density_matrix"` also runs `initialize`, which Aer's density matrix rejects.
+
+| Feature | Supported |
+|---|---|
+| All-qubit and qubit-specific quantum errors, on gates (by name or label), `measure`, `reset` | yes |
+| Readout errors on one or several qubits | yes |
+| `depolarizing_error`, `pauli_error`, `PauliError`, `PauliLindbladError`, amplitude/phase damping, `thermal_relaxation_error`, `reset_error`, coherent/mixed unitary errors, `kraus_error` | yes |
+| `NoiseModel.from_backend(...)`, including relaxation on `delay` | yes |
+| `QuantumError` instructions, `kraus` and `superop` instructions in circuits | yes |
+| Noise inside `if_test`, loops, `switch` | yes |
+| `method="statevector"`: trajectories (shot branching; batched on the GPU up to 16 qubits) | yes |
+| `method="density_matrix"` (up to 16 qubits on a 128 GB machine) | yes |
+| `method="automatic"` (the default): Aer's rule for choosing between the two | yes |
+| Non-local errors, errors on more than 5 qubits with the density matrix | no (`NotImplementedError`) |
+
+How each piece maps to Aer's code is in [docs/NOISE_DESIGN.md](docs/NOISE_DESIGN.md).
+
+### Noise performance
+
+Same machine and conditions as the noiseless table below (AC power, GPU idle, Aer from a cool
+CPU on all cores, double precision). Three circuit families (layered rotations + cx,
+Quantum Volume depth 5, QFT). Light noise: depolarizing 1e-3 / 1e-2 + 2 % readout. Heavy
+noise: thermal relaxation (T1 50 us, T2 30 us) + 2 % readout. Both simulators use Aer's
+automatic rule: density matrix when shots > 2^n, else trajectories.
+
+Speed-up of aer-metal over Aer, both on the automatic method (Aer time / aer-metal time; > 1 = aer-metal faster), lowest to highest over the three circuit families. Empty: not measured, because one of the runs was predicted to take over 120 s.
+
+| qubits | light, 1000 shots | light, 10000 shots | heavy, 1000 shots | heavy, 10000 shots |
+|---|---|---|---|---|
+| 6 | 0.7-1.5x | 0.8-1.4x | 0.6-1.4x | 0.9-1.5x |
+| 8 | 0.5-0.8x | 1.0-1.4x | 0.7-1.0x | 1.0-1.1x |
+| 10 | 2.3-3.5x | 2.7-6.4x | 2.1-2.6x | 2.9-5.9x |
+| 12 | 2.6-3.2x | 27.3-84.9x | 1.7-2.3x | 30.2-94.2x |
+| 14 | 4.0-6.1x | 6.2-7.5x | 2.6-3.5x | 4.3-5.3x |
+| 16 | 1.2-4.0x | 2.2-9.7x | 2.6-4.4x | 4.5x |
+| 18 | 2.4-7.9x |  | 1.6-4.1x |  |
+| 20 | 5.7-10.5x |  |  |  |
+
+Up to 8 qubits both take milliseconds and neither wins. From 10 qubits aer-metal was
+faster in every cell measured; the largest factors are the GPU density matrix at 12 qubits.
+At 10–14 qubits `method="density_matrix"` is often faster than the automatic choice even
+when there are fewer shots than 2^n. All rows are in `bench/RESULTS_n5.md`.
 
 There is more in [docs/USAGE.md](docs/USAGE.md).
 

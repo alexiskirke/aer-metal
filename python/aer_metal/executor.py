@@ -16,13 +16,18 @@ from collections import Counter, defaultdict
 
 import numpy as np
 
+from .batched import batchable, has_quantum_noise, run_batched
 from .classical import ClassicalState
+from .densitymatrix import MetalDensityMatrix
 from .memory import gpu_states_that_fit, host_free_bytes, require_host, state_bytes
 from .ops import UNITARY_KINDS, Op, apply_op
 from .statevector import MetalStateVector
 
-_DETERMINISTIC = UNITARY_KINDS | {"init", "stateprep", "barrier"}
-_SAMPLING_BREAKERS = {"reset", "cf", "store", "init_comp", "break", "continue"}
+# "superop" ops only exist with the density matrix method, where they are deterministic
+_DETERMINISTIC = UNITARY_KINDS | {"init", "stateprep", "barrier", "superop"}
+_SAMPLING_BREAKERS = {"reset", "cf", "store", "init_comp", "break", "continue", "qerror",
+                      "kraus"}
+_TAIL_KINDS = {"measure", "roerror", "barrier"}  # ops a final sampling step can do
 MAX_JOINT_MEASURE = 16   # diag kernel limit; larger measures are split
 SAMPLE_PROBS_MAX = 20    # measured qubits <= this: sample from GPU probabilities
 SV_DICT_THRESHOLD = 1e-6 # complex64 noise floor for *_dict outputs
@@ -91,7 +96,30 @@ def _nonzero_dict(v: np.ndarray) -> dict:
     return out
 
 
+def _save_value_dm(dm: MetalDensityMatrix, op: Op):
+    """Aer density_matrix State::apply_save_*."""
+    name, qs, params = op.name, op.qubits, op.data
+    if name in ("save_probabilities", "save_probabilities_dict"):
+        return dm.probabilities(qs)
+    if name == "save_amplitudes_sq":
+        d = dm.diagonal()
+        return np.array([d[int(i)] for i in params], dtype=float)
+    if name in ("save_expval", "save_expval_var"):
+        mean = sq = 0.0
+        for label, coeffs in params:
+            c0, c1 = float(np.real(coeffs[0])), float(np.real(coeffs[1]))
+            e = dm.expval_pauli_label(label, qs) if set(label) != {"I"} else dm.trace()
+            mean += c0 * e
+            sq += c1 * e
+        return mean if name == "save_expval" else np.array([mean, sq - mean * mean])
+    if name == "save_density_matrix":
+        return dm.reduced_density_matrix(qs)
+    raise ValueError(f"{name} is not supported by the density_matrix method")
+
+
 def _save_value(sv: MetalStateVector, op: Op):
+    if getattr(sv, "is_density_matrix", False):
+        return _save_value_dm(sv, op)
     name, qs, params = op.name, op.qubits, op.data
     n = sv.num_qubits
     if name in ("save_statevector", "save_state"):
@@ -218,16 +246,22 @@ class Branch:
         self.brk = self.cont = False
 
 
+def make_state(num_qubits: int, density: bool = False):
+    return MetalDensityMatrix(num_qubits) if density else MetalStateVector(num_qubits)
+
+
 class Env:
-    def __init__(self, rng, saves: SaveStore, num_qubits: int, max_branches: int):
+    def __init__(self, rng, saves: SaveStore, num_qubits: int, max_branches: int,
+                 density: bool = False):
         self.rng, self.saves = rng, saves
         self.num_qubits, self.max_branches = num_qubits, max_branches
+        self.density = density
         self.live = 0  # number of live Branch states
 
     def new_state(self, src: MetalStateVector) -> MetalStateVector:
         if self.live >= self.max_branches:
             raise TooManyBranches()
-        sv = MetalStateVector(self.num_qubits)
+        sv = make_state(self.num_qubits, self.density)
         sv.copy_from(src)
         self.live += 1
         return sv
@@ -267,6 +301,79 @@ def _split_measure(b: Branch, qubits, clbits, env: Env, then_reset: bool) -> lis
     return branches
 
 
+def _split(b: Branch, groups, env: Env, copy_cls: bool = True) -> list[tuple]:
+    """[(count, payload)] -> [(Branch, payload)]: the first group keeps b's state, the
+    others get GPU copies (all taken before any group is applied)."""
+    if len(groups) == 1:
+        b.shots = groups[0][0]
+        return [(b, groups[0][1])]
+    out = [(Branch(b.sv, b.cls, groups[0][0]), groups[0][1])]
+    for c, payload in groups[1:]:
+        out.append((Branch(env.new_state(b.sv), b.cls.copy() if copy_cls else b.cls, c),
+                    payload))
+    return out
+
+
+def _run_qerror(b: Branch, op: Op, env: Env) -> list[Branch]:
+    """Runtime noise sampling (Aer Branch::apply_runtime_noise_sampling): each shot of
+    the branch draws one term of the error; shots with the same term share a branch."""
+    from .noise import remap
+
+    groups = op.data.sample(env.rng, b.shots)
+    out = []
+    for nb, local_ops in _split(b, groups, env):
+        if not local_ops:
+            out.append(nb)
+            continue
+        out.extend(run_ops([nb], remap(local_ops, op.qubits), env))
+    return out
+
+
+def kraus_probabilities(sv: MetalStateVector, qubits, mats) -> np.ndarray:
+    """p_j = ||K_j psi||^2 = Tr(K_j rho K_j^dag) from the reduced density matrix."""
+    rho = sv.reduced_density_matrix(qubits)
+    p = np.array([np.real(np.trace(K @ rho @ K.conj().T)) for K in mats])
+    return np.maximum(p, 0.0)
+
+
+def _run_kraus(b: Branch, op: Op, env: Env) -> list[Branch]:
+    """Aer State::apply_kraus: pick K_j with probability ||K_j psi||^2, apply
+    K_j / sqrt(p_j). For a branch, one multinomial over the shots."""
+    mats = op.data
+    p = kraus_probabilities(b.sv, op.qubits, mats)
+    tot = p.sum()
+    if b.shots == 1:
+        j = int(env.rng.choice(len(p), p=p / tot))
+        groups = [(1, j)]
+    else:
+        cnt = env.rng.multinomial(b.shots, p / tot)
+        nz = sorted(np.nonzero(cnt)[0], key=lambda j: -cnt[j])
+        groups = [(int(cnt[j]), int(j)) for j in nz]
+    out = []
+    for nb, j in _split(b, groups, env):
+        nb.sv.apply_matrix(op.qubits, mats[j] / np.sqrt(p[j]))
+        out.append(nb)
+    return out
+
+
+def _run_roerror(b: Branch, op: Op, env: Env) -> list[Branch]:
+    """ClassicalRegister::apply_roerror: reported value ~ P[actual]."""
+    cb = op.clbits
+    actual = b.cls.read_reg(cb)
+    row = np.asarray(op.data[actual], dtype=float)
+    if b.shots == 1:
+        groups = [(1, int(env.rng.choice(len(row), p=row / row.sum())))]
+    else:
+        cnt = env.rng.multinomial(b.shots, row / row.sum())
+        nz = sorted(np.nonzero(cnt)[0], key=lambda j: (j != actual, -cnt[j]))
+        groups = [(int(cnt[j]), int(j)) for j in nz]
+    out = []
+    for nb, v in _split(b, groups, env):
+        nb.cls.write_reg(cb, v)
+        out.append(nb)
+    return out
+
+
 def _run_stateprep(b: Branch, op: Op, env: Env) -> list[Branch]:
     p0 = float(b.sv.probabilities(op.qubits)[0])
     if abs(p0 - 1.0) < 1e-4:
@@ -288,6 +395,14 @@ def run_ops(branches: list[Branch], ops: list[Op], env: Env) -> list[Branch]:
         if k == "init_comp":
             for b in active:
                 b.sv.initialize_component(op.qubits, op.data)
+            continue
+        if k == "superop":
+            for b in active:
+                b.sv.apply_superop(op.qubits, op.data)
+            continue
+        if k == "reset" and env.density:  # the reset channel, no branching
+            for b in active:
+                b.sv.apply_reset(op.qubits)
             continue
         if k == "save":
             for b in active:
@@ -314,6 +429,15 @@ def run_ops(branches: list[Branch], ops: list[Op], env: Env) -> list[Branch]:
         elif k == "stateprep":
             for b in active:
                 out.extend(_run_stateprep(b, op, env))
+        elif k == "qerror":
+            for b in active:
+                out.extend(_run_qerror(b, op, env))
+        elif k == "kraus":
+            for b in active:
+                out.extend(_run_kraus(b, op, env))
+        elif k == "roerror":
+            for b in active:
+                out.extend(_run_roerror(b, op, env))
         elif k == "cf":
             out = _run_cf(active, op.data, env)
         else:
@@ -397,7 +521,8 @@ def _drop_initial_resets(ops: list[Op]) -> list[Op]:
     out = []
     touched = set()
     for op in ops:
-        if op.kind == "reset" and not (set(op.qubits) & touched):
+        if (op.kind == "reset" or (op.kind == "superop" and op.name == "reset")) \
+                and not (set(op.qubits) & touched):
             continue
         if op.kind not in ("barrier", "save", "store"):
             touched.update(op.all_qubits)
@@ -412,46 +537,85 @@ def can_sample(ops: list[Op]) -> bool:
             return False
         if op.kind == "measure":
             seen_measure = True
-        elif seen_measure and op.kind != "barrier":
+        elif seen_measure and op.kind not in _TAIL_KINDS:
             return False
     return True
 
 
+def split_tail(ops: list[Op]) -> tuple[list[Op], list[Op]]:
+    """(body, tail): tail = the longest suffix of measures / readout errors /
+    barriers that starts with a measure (sampled per branch, like Aer's
+    shot_branching_sampling_enable)."""
+    i = len(ops)
+    while i > 0 and ops[i - 1].kind in _TAIL_KINDS:
+        i -= 1
+    while i < len(ops) and ops[i].kind != "measure":
+        i += 1
+    return ops[:i], ops[i:]
+
+
+def _sample_tail(sv: MetalStateVector, tail: list[Op], shots: int, rng, num_clbits: int,
+                 base_bits=None) -> np.ndarray:
+    """Sample ``shots`` runs of the measure / roerror tail from one state.
+    Returns a (shots, num_clbits) uint8 bit matrix (column c = clbit c)."""
+    bits = np.zeros((shots, num_clbits), dtype=np.uint8)
+    if base_bits is not None and num_clbits:
+        bits[:] = np.asarray(base_bits, dtype=np.uint8)
+    mq = sorted({q for op in tail if op.kind == "measure" for q in op.qubits})
+    if mq:
+        pos = {q: i for i, q in enumerate(mq)}
+        if len(mq) <= SAMPLE_PROBS_MAX:
+            p = np.maximum(sv.probabilities(mq), 0.0)
+            outs = rng.choice(len(p), size=shots, p=p / p.sum()).astype(np.int64)
+
+            def bit_of(q):
+                return ((outs >> pos[q]) & 1).astype(np.uint8)
+        else:
+            full = sv.sample_indices(rng, shots)
+
+            def bit_of(q):
+                return ((full >> np.uint64(q)) & np.uint64(1)).astype(np.uint8)
+    for op in tail:
+        if op.kind == "measure":
+            for q, c in zip(op.qubits, op.clbits):
+                bits[:, c] = bit_of(q)
+        elif op.kind == "roerror":
+            cb = op.clbits
+            val = np.zeros(shots, dtype=np.int64)
+            for k, c in enumerate(cb):
+                val |= bits[:, c].astype(np.int64) << k
+            cum = np.cumsum(np.asarray(op.data, dtype=float), axis=1)
+            cum /= cum[:, -1:]
+            r = rng.random(shots)
+            new = (r[:, None] >= cum[val]).sum(axis=1)
+            new = np.minimum(new, cum.shape[1] - 1)
+            for k, c in enumerate(cb):
+                bits[:, c] = (new >> k) & 1
+    return bits
+
+
+def _bits_to_hex(bits: np.ndarray) -> list[str]:
+    shots, nc = bits.shape
+    if nc <= 62:
+        w = (np.int64(1) << np.arange(nc, dtype=np.int64))
+        mem = bits.astype(np.int64) @ w if nc else np.zeros(shots, dtype=np.int64)
+        return [hex(int(m)) for m in mem]
+    out = []
+    for row in bits:
+        m = 0
+        for c in np.nonzero(row)[0]:
+            m |= 1 << int(c)
+        out.append(hex(m))
+    return out
+
+
 def _sample_measures(sv: MetalStateVector, ops: list[Op], shots: int, rng, num_clbits: int):
-    pairs = [(q, c) for op in ops if op.kind == "measure"
-             for q, c in zip(op.qubits, op.clbits)]
-    mq = sorted({q for q, _ in pairs})
-    pos = {q: i for i, q in enumerate(mq)}
-    if len(mq) <= SAMPLE_PROBS_MAX:
-        p = np.maximum(sv.probabilities(mq), 0.0)
-        outs = rng.choice(len(p), size=shots, p=p / p.sum()).astype(np.int64)
-    else:
-        full = sv.sample_indices(rng, shots).astype(object)
-        outs = np.array([sum(((int(f) >> q) & 1) << i for i, q in enumerate(mq))
-                         for f in full], dtype=object)
-    final = {}  # later measures of the same clbit overwrite earlier ones
-    for q, c in pairs:
-        final[c] = q
-    if num_clbits <= 62 and len(mq) <= 62:
-        outs = outs.astype(np.int64)
-        mem = np.zeros(shots, dtype=np.int64)
-        for c, q in final.items():
-            mem |= ((outs >> pos[q]) & 1) << c
-        uniq, cnt = np.unique(mem, return_counts=True)
-        counts = {hex(int(u)): int(n) for u, n in zip(uniq, cnt)}
-        memory = [hex(int(m)) for m in mem]
-    else:
-        memory = []
-        for o in outs:
-            m = 0
-            for c, q in final.items():
-                m |= ((int(o) >> pos[q]) & 1) << c
-            memory.append(hex(m))
-        counts = dict(Counter(memory))
-    return counts, memory
+    memory = _bits_to_hex(_sample_tail(sv, ops, shots, rng, num_clbits))
+    return dict(Counter(memory)), memory
 
 
 def _branch_budget(num_qubits: int, cap: int) -> int:
+    """``num_qubits``: of the GPU vector (2n for an n-qubit density matrix)."""
     from . import _core
 
     ws = _core.device_info()["recommended_max_working_set_size"]
@@ -462,18 +626,23 @@ def _branch_budget(num_qubits: int, cap: int) -> int:
 
 def run_circuit(ops: list[Op], num_qubits: int, num_clbits: int, shots: int, rng,
                 memory: bool = False, shot_branching: bool = True,
-                max_branches: int = 4096) -> dict:
-    """Execute lowered ``ops``; returns dict(counts, memory, data, metadata)."""
+                max_branches: int = 4096, batched: bool = True,
+                batched_max_qubits: int = 16, max_batch: int | None = None,
+                density: bool = False) -> dict:
+    """Execute lowered ``ops``; returns dict(counts, memory, data, metadata).
+    ``density``: run on a MetalDensityMatrix (ops lowered with density=True)."""
     t0 = time.perf_counter()
     ops = _drop_initial_resets(ops)
     has_measure = any(op.kind == "measure" for op in ops) or any(op.kind == "cf" for op in ops)
-    sv = MetalStateVector(num_qubits)
-    meta = {"method": "statevector", "device": "GPU", "precision": "single"}
+    sv = make_state(num_qubits, density)
+    nvec = 2 * num_qubits if density else num_qubits  # qubits of the GPU vector
+    meta = {"method": "density_matrix" if density else "statevector", "device": "GPU",
+            "precision": "single"}
     counts = memory_list = None
     saves = SaveStore()
     if can_sample(ops):
         fm = next((i for i, op in enumerate(ops) if op.kind == "measure"), len(ops))
-        env = Env(rng, saves, num_qubits, 1)
+        env = Env(rng, saves, num_qubits, 1, density)
         run_ops([Branch(sv, ClassicalState(num_clbits), max(shots, 1))], ops[:fm], env)
         meta["measure_sampling"] = True
         if fm < len(ops) and shots > 0:
@@ -487,16 +656,33 @@ def run_circuit(ops: list[Op], num_qubits: int, num_clbits: int, shots: int, rng
         while p < len(ops) and ops[p].kind in _DETERMINISTIC:
             p += 1
         prefix, rest = ops[:p], ops[p:]
-        env0 = Env(rng, saves, num_qubits, 1)
+        rest, tail = split_tail(rest)
+        meta["tail_sampling"] = bool(tail)
+
+        def finish(b):  # memory strings of a finished branch
+            if not tail:
+                return [b.cls.memory_hex()] * b.shots
+            return _bits_to_hex(_sample_tail(b.sv, tail, b.shots, rng, num_clbits,
+                                             b.cls.bits))
+        env0 = Env(rng, saves, num_qubits, 1, density)
         run_ops([Branch(sv, ClassicalState(num_clbits), shots)], prefix, env0)
         results = None  # the prefix holds no saves, so `saves` is still empty here
         # a second state (branch base / per-shot work copy) may not fit at 32-33 q:
         # then every shot re-simulates the prefix on the one state
-        budget = _branch_budget(num_qubits, max_branches) if shots > 1 else 0
-        if shot_branching and budget >= 2 and gpu_states_that_fit(num_qubits) >= 2:
-            base = MetalStateVector(num_qubits)
+        budget = _branch_budget(nvec, max_branches) if shots > 1 else 0
+        use_batch = (not density and batched and shots > 1 and num_qubits <= batched_max_qubits
+                     and has_quantum_noise(rest) and batchable(rest + tail))
+        if use_batch:
+            # noisy trajectories: B shots per GPU pass (Aer batched shots)
+            bits, info = run_batched(sv, rest, tail, num_qubits, num_clbits, shots,
+                                     int(rng.integers(0, 2**63)), max_batch)
+            memory_list = _bits_to_hex(bits)
+            meta["batched_shots"] = True
+            meta.update(info)
+        elif shot_branching and budget >= 2 and gpu_states_that_fit(nvec) >= 2:
+            base = make_state(num_qubits, density)
             base.copy_from(sv)
-            env = Env(rng, saves, num_qubits, budget)
+            env = Env(rng, saves, num_qubits, budget, density)
             env.live = 1
             try:
                 results = run_ops([Branch(base, ClassicalState(num_clbits), shots)], rest, env)
@@ -508,17 +694,19 @@ def run_circuit(ops: list[Op], num_qubits: int, num_clbits: int, shots: int, rng
                 gc.collect()
                 saves = SaveStore()
                 meta["shot_branching"] = "fallback"
-        if results is not None:
+        if use_batch:
+            pass
+        elif results is not None:
             memory_list = []
             for b in results:
-                memory_list.extend([b.cls.memory_hex()] * b.shots)
+                memory_list.extend(finish(b))
             perm = rng.permutation(len(memory_list))
             memory_list = [memory_list[i] for i in perm]
         else:
-            spare = shots > 1 and gpu_states_that_fit(num_qubits) >= 1
+            spare = shots > 1 and gpu_states_that_fit(nvec) >= 1
             meta["prefix_copy"] = spare
-            work = MetalStateVector(num_qubits) if spare else sv
-            env = Env(rng, saves, num_qubits, 1)
+            work = make_state(num_qubits, density) if spare else sv
+            env = Env(rng, saves, num_qubits, 1, density)
             memory_list = []
             for k in range(shots):
                 if work is not sv:
@@ -527,7 +715,8 @@ def run_circuit(ops: list[Op], num_qubits: int, num_clbits: int, shots: int, rng
                     sv.set_basis(0)
                     run_ops([Branch(sv, ClassicalState(num_clbits), 1)], prefix, env0)
                 fin = run_ops([Branch(work, ClassicalState(num_clbits), 1)], rest, env)
-                memory_list.append(fin[0].cls.memory_hex())
+                for b in fin:
+                    memory_list.extend(finish(b))
         counts = dict(Counter(memory_list)) if num_clbits > 0 else None
     sv.synchronize()
     meta["time_taken"] = time.perf_counter() - t0

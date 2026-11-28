@@ -1,10 +1,12 @@
-# aer-metal 0.1.0a1 — technical report
+# aer-metal 0.2.0a1 — technical report
 
 aer-metal is a GPU statevector simulator for Apple Silicon. It ports the GPU statevector
 path of Qiskit Aer (`qubitvector_thrust.hpp` and the Thrust kernels in `chunk/`) from
 CUDA/Thrust to Metal, and exposes it as a Qiskit `BackendV2` (`MetalSimulator`).
 
 This report covers what works, what does not, how precise it is, and how fast it is.
+Sections 1–8 describe the noiseless simulator (0.1). Section 9 covers noise simulation, new in
+0.2.
 All measurements were taken on one machine: an Apple M5 Max (18 CPU cores, 40-core GPU,
 128 GB unified memory), macOS 26.4, arm64 CPython 3.12.13, qiskit 2.6.2, qiskit-aer 0.18.4.
 
@@ -21,8 +23,13 @@ All measurements were taken on one machine: an Apple M5 Max (18 CPU cores, 40-co
   Quantum Volume (0.9x) and on random circuits (0.6x).
 - **Large.** One GPU buffer holds a 33-qubit complex64 state (64 GiB) on a 128 GB machine.
   QFT on 33 qubits runs in about 10 s.
-- **Limited.** It uses float32 only and runs only on Apple Silicon. Noise models are not
-  supported.
+- **Noise (0.2).** `MetalSimulator(noise_model=...)` accepts a `qiskit_aer.noise.NoiseModel`
+  and runs Aer's noise algorithms on the GPU: trajectories (batched on the GPU), density
+  matrix, and Aer's automatic choice between them. Counts match Aer within shot noise. On
+  noisy circuits of 10–20 qubits with both simulators on the automatic method, aer-metal was
+  1.2–94x faster than Aer double precision; up to 8 qubits neither wins (0.5–1.5x). See
+  section 9.
+- **Limited.** It uses float32 only and runs only on Apple Silicon.
 
 ## 2. What works
 
@@ -37,16 +44,17 @@ All measurements were taken on one machine: an Apple M5 Max (18 CPU cores, 40-co
 | Blocking | Threadgroup-memory blocking, explained in section 5. On by default. |
 | Primitives | `BackendSamplerV2` and `BackendEstimatorV2` work with `MetalSimulator()`. |
 | Large states | Up to `device.maxBufferLength` (80.6 GiB on the test machine, enough for 33 qubits). Every allocation or host copy is checked first and raises `MemoryError` if it would not fit. The final state can be read without a copy. |
-| Packaging | An sdist and a cp312-abi3 wheel. Both were installed into fresh virtualenvs on Python 3.11, 3.12 and 3.13, and the full test suite passed in each. |
+| Packaging | An sdist and a cp312-abi3 wheel. For 0.2.0a1 the sdist was installed into a fresh Python 3.11 virtualenv and the wheel into fresh 3.12 and 3.13 virtualenvs; the full test suite (381 passed, 5 skipped) and the README examples, including the noise example, passed in each. |
 
-Test suite: 241 passed and 5 skipped (the skips are opt-in tests of 31 qubits and up).
-It takes about 25 s.
+Test suite (0.2): 381 passed and 5 skipped (the skips are opt-in tests of 31 qubits and
+up). It takes about 2.5 minutes; the 0.1 part alone (241 tests) about 25 s.
 
 ## 3. What does not work (yet)
 
-- **Noise.** A noise model raises `NotImplementedError`.
+- **Some noise features** (non-local errors and others listed in section 9) raise
+  `NotImplementedError`.
 - **Double precision.** `precision="double"` is rejected (see section 4).
-- **Other methods.** Only `method="statevector"` is available.
+- **Other methods.** Only `automatic`, `statevector` and `density_matrix` are available.
 - **Legacy `c_if`.** Use `if_test` instead.
 - **Aer's `DiagonalFusion` pass** has not been ported. Windows of diagonal gates are
   still fused into one diagonal operation.
@@ -255,13 +263,132 @@ Aer double was not run at 31 qubits or above. Raw data is in `bench/RESULTS_m5_l
 
 ```bash
 ./tools/build.sh                                        # editable build into .venv
-.venv/bin/python -m pytest -q tests                     # 241 tests, ~25 s
+.venv/bin/python -m pytest -q tests                     # 381 tests, ~2.5 min
 AER_METAL_BIG=1 .venv/bin/python -m pytest -q tests/test_big.py   # 31 q, needs ~40 GB free
 ./tools/run_big.sh 33                                   # analytic checks at 33 q
 .venv/bin/python bench/bench_v1.py --help               # benchmarks (check AC + idle GPU)
+.venv/bin/python bench/bench_n5.py --help               # noise benchmarks (section 9)
 ```
 
 ## 8. Release
 
 Packaging is done and was tested in fresh virtualenvs. Uploading to PyPI is a manual
 step. The exact commands are in [docs/RELEASE.md](RELEASE.md).
+
+## 9. Noise simulation (0.2)
+
+### What works
+
+`MetalSimulator(noise_model=nm)` takes a `qiskit_aer.noise.NoiseModel` unchanged. The noise
+algorithms are ported from Aer (`src/noise/`, the statevector and density-matrix states,
+the batched-shots executor and shot branching); [NOISE_DESIGN.md](NOISE_DESIGN.md) maps
+each Aer component to its counterpart here and lists every supported and unsupported
+feature.
+
+| area | status |
+|---|---|
+| Noise model | All-qubit and qubit-specific quantum errors on any gate name or label, on `measure` and `reset`; readout errors on one or several qubits; `NoiseModel.from_backend(...)` including relaxation on `delay`. Errors are inserted where Aer inserts them. |
+| Errors | Unitary mixtures (sampled as gates), Pauli, reset and Kraus terms; every standard error in `qiskit_aer.noise`, `PauliError`, `PauliLindbladError`; `QuantumError`, `kraus` and `superop` instructions in circuits. |
+| `method="statevector"` | Trajectories. Kraus errors use Aer's norm-based sampling, with the probabilities taken from a GPU reduced density matrix of the error's qubits. Shot branching splits the shots between sampled outcomes. Up to 16 qubits (by default), trajectories are batched: many in one GPU buffer, one dispatch per operation for all of them, including mid-circuit measurement, reset, `initialize` and `state_preparation`. |
+| `method="density_matrix"` | The density matrix as a 2n-qubit vector on the GPU; gates as superoperators (≤ 2 qubits) or as U and conj(U); noise as superoperators; superoperator fusion. Up to 16 qubits on a 128 GB machine. |
+| `method="automatic"` | The default, as in Aer, with Aer's rule: the density matrix when the circuit has quantum errors, fewer than 30 qubits, more shots than 2^n and nothing a density matrix cannot run; otherwise the statevector. |
+
+Not supported (raise `NotImplementedError`): non-local quantum errors, errors on more than
+5 qubits with the density matrix, measurements, conditionals or non-gate instructions
+inside error circuits, `save_statevector`/`save_amplitudes` with the density matrix (as in
+Aer).
+
+### How it was validated
+
+- **Counts against Aer** (`tests/test_noise.py`, `tests/test_batched.py`): every standard
+  error type, readout errors, qubit-specific overrides, measure and reset errors, labels,
+  error instructions, mid-circuit measurement with `if_test`, and `NoiseModel.from_backend`.
+  Each test compares the counts with a 200k–400k-shot Aer reference (or with the exact
+  distribution from Aer's density matrix): every outcome must lie within 5 standard
+  deviations (+1/N), and the total variation distance within the sum of the per-outcome
+  bounds. Seeds are fixed. The result metadata (which noise method ran) must equal Aer's.
+- **Batched against unbatched**: batch size 1, 64 and automatic give identical counts for the
+  same seed.
+- **Density matrix against Aer `density_matrix`** (`tests/test_density_matrix.py`):
+  probabilities, reduced density matrices and expectation values for three noise models on
+  2, 4 and 9 qubits, with fusion on and off; counts against the exact distribution; the
+  automatic method choice equals Aer's in 10 cases.
+
+Full suite: 381 passed, 5 skipped (the skips are opt-in tests of 31 qubits and up).
+
+### Precision
+
+Probabilities used for sampling (branch multinomials, Kraus norms, measurement) are summed
+per thread in float with compensated sums and finished in double on the host. One
+exception: in batched trajectories, the outcome of a reset (including the reset terms of
+relaxation errors) is drawn on the GPU from float32 sums, without the double finish. Density
+matrix against Aer double precision, 6 qubits, depolarizing noise on every gate: the
+largest absolute error in the probabilities is 9.1e-9 at depth 10, 3.4e-8 at depth 50 and
+4.5e-8 at depth 200. Counts are not bit-identical to Aer's for the same seed, because the
+random numbers are drawn in a different order.
+
+### Performance
+
+**Method.** `bench/bench_n5.py`, same protocol as section 6: AC power, GPU idle before each
+aer-metal cell (the reading is recorded per row), 45 s of idle (or as long as the previous
+Aer run, if shorter) before each Aer cell, so Aer starts on a cool CPU. Three circuit
+families, transpiled once to rz/sx/x/cx + measure so every backend runs the same circuit:
+`layered` (rx/rz layers and a cx brick, depth 5), `qv` (`quantum_volume(n, depth=5)`) and
+`qft`. Two noise models: *light* = depolarizing 1e-3 (1q) / 1e-2 (2q) and 2 % readout
+error; *heavy* = thermal relaxation (T1 50 us, T2 30 us; 1 us 1q and 6 us 2q gates) and
+2 % readout error. 1000 and 10000 shots, 6–24 qubits; a series stops once its next cell is
+predicted to take over 120 s. The timed quantity is the wall time of `run(...).result()`.
+The comparison below applies Aer's automatic rule to both simulators (density matrix when
+shots > 2^n, else trajectories) and compares with Aer in double precision; every backend
+and precision is in `bench/RESULTS_n5.md`. Tables: `bench/headline_n5.py`.
+
+Speed-up of aer-metal over Aer, both on the automatic method (Aer time / aer-metal time; > 1 = aer-metal faster), lowest to highest over the three circuit families. Empty: not measured, because one of the runs was predicted to take over 120 s.
+
+| qubits | light, 1000 shots | light, 10000 shots | heavy, 1000 shots | heavy, 10000 shots |
+|---|---|---|---|---|
+| 6 | 0.7-1.5x | 0.8-1.4x | 0.6-1.4x | 0.9-1.5x |
+| 8 | 0.5-0.8x | 1.0-1.4x | 0.7-1.0x | 1.0-1.1x |
+| 10 | 2.3-3.5x | 2.7-6.4x | 2.1-2.6x | 2.9-5.9x |
+| 12 | 2.6-3.2x | 27.3-84.9x | 1.7-2.3x | 30.2-94.2x |
+| 14 | 4.0-6.1x | 6.2-7.5x | 2.6-3.5x | 4.3-5.3x |
+| 16 | 1.2-4.0x | 2.2-9.7x | 2.6-4.4x | 4.5x |
+| 18 | 2.4-7.9x |  | 1.6-4.1x |  |
+| 20 | 5.7-10.5x |  |  |  |
+
+Quantum Volume (depth 5), wall time of `run(...).result()`:
+
+| qubits | noise | shots | method chosen | aer-metal | Aer double | speed-up |
+|---|---|---|---|---|---|---|
+| 8 | light | 1000 | density matrix | 13 ms | 7 ms | 0.5x |
+| 12 | light | 1000 | trajectories | 70 ms | 221 ms | 3.2x |
+| 16 | light | 1000 | trajectories | 1.9 s | 2.1 s | 1.2x |
+| 8 | light | 10000 | density matrix | 13 ms | 14 ms | 1.0x |
+| 12 | light | 10000 | density matrix | 41 ms | 1.1 s | 27.3x |
+| 16 | light | 10000 | trajectories | 18.4 s | 40.4 s | 2.2x |
+| 8 | heavy | 1000 | density matrix | 11 ms | 9 ms | 0.8x |
+| 12 | heavy | 1000 | trajectories | 131 ms | 287 ms | 2.2x |
+| 16 | heavy | 1000 | trajectories | 3.6 s | 9.3 s | 2.6x |
+| 8 | heavy | 10000 | density matrix | 12 ms | 13 ms | 1.1x |
+| 12 | heavy | 10000 | density matrix | 39 ms | 1.2 s | 30.2x |
+
+- **Up to 8 qubits** both take milliseconds and neither wins consistently (0.5–1.5x).
+  aer-metal's fixed per-run costs (Python lowering, GPU dispatch) are as large as the
+  simulation itself.
+- **From 10 qubits** aer-metal was faster in every cell measured. The biggest factors come
+  from the density matrix at 12 qubits and 10000 shots (40–60 ms on the GPU against
+  1.1–5.8 s for Aer's density matrix). Trajectories are 1.2–10.5x faster.
+- **The GPU density matrix is often the faster choice even when Aer's rule picks
+  trajectories** (shots ≤ 2^n), by up to 20x at 14 qubits. `method="automatic"` keeps Aer's
+  rule so that a circuit gets the same method as on Aer. At 10–14 qubits,
+  `method="density_matrix"` is the faster explicit choice.
+- **Resets on the GPU.** Heavy noise is thermal relaxation with T2 < T1. Aer writes it as a
+  mixture with reset terms, so nearly every gate can reset a qubit. The first benchmark run
+  drew each batched reset outcome on the host, and there aer-metal lost to Aer at 10–14
+  qubits with 1000 shots (0.1–0.9x). Drawing the outcome on the GPU made those runs
+  1.8–37x faster (1.7–3.5x faster than Aer). The before/after table is in
+  `bench/RESULTS_n5.md`.
+- **Above 16 qubits** trajectories are not batched; they use shot branching, or one
+  trajectory at a time when the branches do not fit in memory.
+- Long single runs vary: the same code path at 18 qubits took 44 s and 56 s in two
+  back-to-back runs. The cause was not investigated.
+

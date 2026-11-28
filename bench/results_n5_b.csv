@@ -1,0 +1,121 @@
+family,n,noise,shots,backend,status,wall_s,reps,method,detail,num_ops,gpu_util_max,power,timestamp
+layered,6,heavy,1000,metal_batched,ok,0.0105,3,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,181,0,ac,2026-11-28 17:24:31
+layered,6,heavy,1000,metal_branching,ok,2.9803,1,statevector,shot_branching=True;num_branches=1000,181,0,ac,2026-11-28 17:24:36
+layered,6,heavy,10000,metal_batched,ok,0.0570,3,statevector,batched_shots=True;batch_size=16384;batch_rounds=1,181,0,ac,2026-11-28 17:24:45
+layered,6,heavy,10000,metal_branching,ok,25.4780,1,statevector,shot_branching=fallback,181,0,ac,2026-11-28 17:24:52
+layered,8,heavy,1000,metal_batched,ok,0.0150,3,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,243,0,ac,2026-11-28 17:25:24
+layered,8,heavy,1000,metal_branching,ok,4.1081,1,statevector,shot_branching=True;num_branches=1000,243,0,ac,2026-11-28 17:25:31
+layered,8,heavy,10000,metal_batched,ok,0.0889,3,statevector,batched_shots=True;batch_size=16384;batch_rounds=1,243,0,ac,2026-11-28 17:25:41
+layered,8,heavy,10000,metal_branching,ok,33.2683,1,statevector,shot_branching=fallback,243,0,ac,2026-11-28 17:25:48
+layered,10,heavy,1000,metal_batched,ok,0.0200,3,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,305,0,ac,2026-11-28 17:26:28
+layered,10,heavy,1000,metal_branching,ok,5.2694,1,statevector,shot_branching=True;num_branches=1000,305,0,ac,2026-11-28 17:26:34
+layered,10,heavy,10000,metal_batched,ok,0.3884,3,statevector,batched_shots=True;batch_size=16384;batch_rounds=1,305,0,ac,2026-11-28 17:26:46
+layered,10,heavy,10000,metal_branching,skipped,,,,over budget,305,,ac,2026-11-28 17:26:54
+layered,12,heavy,1000,metal_batched,ok,0.0807,3,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,367,0,ac,2026-11-28 17:26:54
+layered,12,heavy,1000,metal_branching,ok,6.6176,1,statevector,shot_branching=True;num_branches=1000,367,0,ac,2026-11-28 17:27:00
+layered,12,heavy,10000,metal_batched,ok,1.7271,3,statevector,batched_shots=True;batch_size=16384;batch_rounds=1,367,0,ac,2026-11-28 17:27:13
+layered,12,heavy,10000,metal_branching,skipped,,,,over budget,367,,ac,2026-11-28 17:27:25
+layered,14,heavy,1000,metal_batched,ok,0.5051,3,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,429,0,ac,2026-11-28 17:27:25
+layered,14,heavy,1000,metal_branching,ok,8.0731,1,statevector,shot_branching=True;num_branches=1000,429,0,ac,2026-11-28 17:27:33
+layered,14,heavy,10000,metal_batched,ok,4.8934,1,statevector,batched_shots=True;batch_size=4096;batch_rounds=3,429,0,ac,2026-11-28 17:27:48
+layered,14,heavy,10000,metal_branching,skipped,,,,over budget,429,,ac,2026-11-28 17:27:59
+layered,16,heavy,1000,metal_batched,ok,2.2066,1,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,491,0,ac,2026-11-28 17:27:59
+layered,16,heavy,1000,metal_branching,ok,10.8742,1,statevector,shot_branching=True;num_branches=1000,491,0,ac,2026-11-28 17:28:08
+layered,16,heavy,10000,metal_batched,ok,21.7438,1,statevector,batched_shots=True;batch_size=1024;batch_rounds=10,491,0,ac,2026-11-28 17:28:25
+layered,16,heavy,10000,metal_branching,skipped,,,,over budget,491,,ac,2026-11-28 17:28:53
+layered,18,heavy,1000,metal_batched,ok,19.5124,1,statevector,shot_branching=True;num_branches=1000,553,0,ac,2026-11-28 17:28:53
+layered,18,heavy,1000,metal_branching,ok,18.9630,1,statevector,shot_branching=True;num_branches=1000,553,0,ac,2026-11-28 17:29:19
+layered,18,heavy,10000,metal_batched,ok,176.8393,1,statevector,shot_branching=fallback,553,0,ac,2026-11-28 17:29:45
+layered,18,heavy,10000,metal_branching,skipped,,,,over budget,553,,ac,2026-11-28 17:32:48
+layered,20,heavy,1000,metal_batched,ok,58.1399,1,statevector,shot_branching=True;num_branches=1000,615,0,ac,2026-11-28 17:32:48
+layered,20,heavy,1000,metal_branching,ok,58.2372,1,statevector,shot_branching=True;num_branches=1000,615,0,ac,2026-11-28 17:33:53
+layered,20,heavy,10000,metal_batched,skipped,,,,over budget,615,,ac,2026-11-28 17:34:57
+layered,20,heavy,10000,metal_branching,skipped,,,,over budget,615,,ac,2026-11-28 17:34:57
+layered,22,heavy,1000,metal_batched,skipped,,,,over budget,677,,ac,2026-11-28 17:34:57
+layered,22,heavy,1000,metal_branching,skipped,,,,over budget,677,,ac,2026-11-28 17:34:57
+layered,22,heavy,10000,metal_batched,skipped,,,,over budget,677,,ac,2026-11-28 17:34:57
+layered,22,heavy,10000,metal_branching,skipped,,,,over budget,677,,ac,2026-11-28 17:34:57
+layered,24,heavy,1000,metal_batched,skipped,,,,over budget,739,,ac,2026-11-28 17:34:57
+layered,24,heavy,1000,metal_branching,skipped,,,,over budget,739,,ac,2026-11-28 17:34:58
+layered,24,heavy,10000,metal_batched,skipped,,,,over budget,739,,ac,2026-11-28 17:34:58
+layered,24,heavy,10000,metal_branching,skipped,,,,over budget,739,,ac,2026-11-28 17:34:58
+qv,6,heavy,1000,metal_batched,ok,0.0165,3,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,306,0,ac,2026-11-28 17:34:58
+qv,6,heavy,1000,metal_branching,ok,5.3867,1,statevector,shot_branching=True;num_branches=1000,306,0,ac,2026-11-28 17:35:04
+qv,6,heavy,10000,metal_batched,ok,0.0976,3,statevector,batched_shots=True;batch_size=16384;batch_rounds=1,306,0,ac,2026-11-28 17:35:16
+qv,6,heavy,10000,metal_branching,ok,42.0214,1,statevector,shot_branching=fallback,306,0,ac,2026-11-28 17:35:23
+qv,8,heavy,1000,metal_batched,ok,0.0241,3,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,408,0,ac,2026-11-28 17:36:11
+qv,8,heavy,1000,metal_branching,ok,7.0847,1,statevector,shot_branching=True;num_branches=1000,408,0,ac,2026-11-28 17:36:18
+qv,8,heavy,10000,metal_batched,ok,0.1370,3,statevector,batched_shots=True;batch_size=16384;batch_rounds=1,408,0,ac,2026-11-28 17:36:31
+qv,8,heavy,10000,metal_branching,skipped,,,,over budget,408,,ac,2026-11-28 17:36:38
+qv,10,heavy,1000,metal_batched,ok,0.0318,3,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,510,0,ac,2026-11-28 17:36:38
+qv,10,heavy,1000,metal_branching,ok,8.9773,1,statevector,shot_branching=True;num_branches=1000,510,0,ac,2026-11-28 17:36:45
+qv,10,heavy,10000,metal_batched,ok,0.6255,3,statevector,batched_shots=True;batch_size=16384;batch_rounds=1,510,0,ac,2026-11-28 17:37:00
+qv,10,heavy,10000,metal_branching,skipped,,,,over budget,510,,ac,2026-11-28 17:37:09
+qv,12,heavy,1000,metal_batched,ok,0.1311,3,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,612,0,ac,2026-11-28 17:37:09
+qv,12,heavy,1000,metal_branching,ok,11.1236,1,statevector,shot_branching=True;num_branches=1000,612,0,ac,2026-11-28 17:37:16
+qv,12,heavy,10000,metal_batched,ok,2.8677,1,statevector,batched_shots=True;batch_size=16384;batch_rounds=1,612,0,ac,2026-11-28 17:37:33
+qv,12,heavy,10000,metal_branching,skipped,,,,over budget,612,,ac,2026-11-28 17:37:43
+qv,14,heavy,1000,metal_batched,ok,0.8344,3,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,714,0,ac,2026-11-28 17:37:43
+qv,14,heavy,1000,metal_branching,ok,13.3281,1,statevector,shot_branching=True;num_branches=1000,714,0,ac,2026-11-28 17:37:52
+qv,14,heavy,10000,metal_batched,ok,8.1812,1,statevector,batched_shots=True;batch_size=4096;batch_rounds=3,714,0,ac,2026-11-28 17:38:11
+qv,14,heavy,10000,metal_branching,skipped,,,,over budget,714,,ac,2026-11-28 17:38:26
+qv,16,heavy,1000,metal_batched,ok,3.6417,1,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,816,0,ac,2026-11-28 17:38:26
+qv,16,heavy,1000,metal_branching,ok,18.1716,1,statevector,shot_branching=True;num_branches=1000,816,0,ac,2026-11-28 17:38:36
+qv,16,heavy,10000,metal_batched,ok,36.3897,1,statevector,batched_shots=True;batch_size=1024;batch_rounds=10,816,0,ac,2026-11-28 17:39:01
+qv,16,heavy,10000,metal_branching,skipped,,,,over budget,816,,ac,2026-11-28 17:39:44
+qv,18,heavy,1000,metal_batched,ok,32.0170,1,statevector,shot_branching=True;num_branches=1000,918,0,ac,2026-11-28 17:39:44
+qv,18,heavy,1000,metal_branching,ok,29.6933,1,statevector,shot_branching=True;num_branches=1000,918,0,ac,2026-11-28 17:40:22
+qv,18,heavy,10000,metal_batched,skipped,,,,over budget,918,,ac,2026-11-28 17:40:59
+qv,18,heavy,10000,metal_branching,skipped,,,,over budget,918,,ac,2026-11-28 17:40:59
+qv,20,heavy,1000,metal_batched,skipped,,,,over budget,1020,,ac,2026-11-28 17:40:59
+qv,20,heavy,1000,metal_branching,ok,88.8835,1,statevector,shot_branching=True;num_branches=1000,1020,0,ac,2026-11-28 17:40:59
+qv,20,heavy,10000,metal_batched,skipped,,,,over budget,1020,,ac,2026-11-28 17:42:34
+qv,20,heavy,10000,metal_branching,skipped,,,,over budget,1020,,ac,2026-11-28 17:42:34
+qv,22,heavy,1000,metal_batched,skipped,,,,over budget,1122,,ac,2026-11-28 17:42:34
+qv,22,heavy,1000,metal_branching,skipped,,,,over budget,1122,,ac,2026-11-28 17:42:34
+qv,22,heavy,10000,metal_batched,skipped,,,,over budget,1122,,ac,2026-11-28 17:42:34
+qv,22,heavy,10000,metal_branching,skipped,,,,over budget,1122,,ac,2026-11-28 17:42:34
+qv,24,heavy,1000,metal_batched,skipped,,,,over budget,1224,,ac,2026-11-28 17:42:34
+qv,24,heavy,1000,metal_branching,skipped,,,,over budget,1224,,ac,2026-11-28 17:42:34
+qv,24,heavy,10000,metal_batched,skipped,,,,over budget,1224,,ac,2026-11-28 17:42:34
+qv,24,heavy,10000,metal_branching,skipped,,,,over budget,1224,,ac,2026-11-28 17:42:34
+qft,6,heavy,1000,metal_batched,ok,0.0093,3,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,111,0,ac,2026-11-28 17:42:34
+qft,6,heavy,1000,metal_branching,ok,2.6104,1,statevector,shot_branching=True;num_branches=1000,111,0,ac,2026-11-28 17:42:41
+qft,6,heavy,10000,metal_batched,ok,0.0521,3,statevector,batched_shots=True;batch_size=16384;batch_rounds=1,111,0,ac,2026-11-28 17:42:50
+qft,6,heavy,10000,metal_branching,ok,24.3048,1,statevector,shot_branching=fallback,111,0,ac,2026-11-28 17:42:56
+qft,8,heavy,1000,metal_batched,ok,0.0190,3,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,189,0,ac,2026-11-28 17:43:27
+qft,8,heavy,1000,metal_branching,ok,4.5519,1,statevector,shot_branching=True;num_branches=1000,189,0,ac,2026-11-28 17:43:34
+qft,8,heavy,10000,metal_batched,ok,0.0964,3,statevector,batched_shots=True;batch_size=16384;batch_rounds=1,189,0,ac,2026-11-28 17:43:45
+qft,8,heavy,10000,metal_branching,ok,40.8161,1,statevector,shot_branching=fallback,189,0,ac,2026-11-28 17:43:51
+qft,10,heavy,1000,metal_batched,ok,0.0254,3,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,287,0,ac,2026-11-28 17:44:39
+qft,10,heavy,1000,metal_branching,ok,7.1246,1,statevector,shot_branching=True;num_branches=1000,287,0,ac,2026-11-28 17:44:45
+qft,10,heavy,10000,metal_batched,ok,0.4639,3,statevector,batched_shots=True;batch_size=16384;batch_rounds=1,287,0,ac,2026-11-28 17:44:59
+qft,10,heavy,10000,metal_branching,skipped,,,,over budget,287,,ac,2026-11-28 17:45:07
+qft,12,heavy,1000,metal_batched,ok,0.1169,3,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,405,0,ac,2026-11-28 17:45:07
+qft,12,heavy,1000,metal_branching,ok,10.6341,1,statevector,shot_branching=True;num_branches=1000,405,0,ac,2026-11-28 17:45:14
+qft,12,heavy,10000,metal_batched,ok,2.4628,1,statevector,batched_shots=True;batch_size=16384;batch_rounds=1,405,0,ac,2026-11-28 17:45:31
+qft,12,heavy,10000,metal_branching,skipped,,,,over budget,405,,ac,2026-11-28 17:45:40
+qft,14,heavy,1000,metal_batched,ok,0.8251,3,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,543,0,ac,2026-11-28 17:45:40
+qft,14,heavy,1000,metal_branching,ok,14.4793,1,statevector,shot_branching=True;num_branches=1000,543,0,ac,2026-11-28 17:45:49
+qft,14,heavy,10000,metal_batched,ok,8.0059,1,statevector,batched_shots=True;batch_size=4096;batch_rounds=3,543,0,ac,2026-11-28 17:46:10
+qft,14,heavy,10000,metal_branching,skipped,,,,over budget,543,,ac,2026-11-28 17:46:24
+qft,16,heavy,1000,metal_batched,ok,4.0837,1,statevector,batched_shots=True;batch_size=1024;batch_rounds=1,701,0,ac,2026-11-28 17:46:24
+qft,16,heavy,1000,metal_branching,ok,23.0878,1,statevector,shot_branching=True;num_branches=1000,701,0,ac,2026-11-28 17:46:35
+qft,16,heavy,10000,metal_batched,ok,40.6319,1,statevector,batched_shots=True;batch_size=1024;batch_rounds=10,701,0,ac,2026-11-28 17:47:04
+qft,16,heavy,10000,metal_branching,skipped,,,,over budget,701,,ac,2026-11-28 17:47:51
+qft,18,heavy,1000,metal_batched,ok,55.8967,1,statevector,shot_branching=True;num_branches=1000,879,0,ac,2026-11-28 17:47:51
+qft,18,heavy,1000,metal_branching,ok,44.3886,1,statevector,shot_branching=True;num_branches=1000,879,0,ac,2026-11-28 17:48:54
+qft,18,heavy,10000,metal_batched,skipped,,,,over budget,879,,ac,2026-11-28 17:49:45
+qft,18,heavy,10000,metal_branching,skipped,,,,over budget,879,,ac,2026-11-28 17:49:45
+qft,20,heavy,1000,metal_batched,skipped,,,,over budget,1077,,ac,2026-11-28 17:49:45
+qft,20,heavy,1000,metal_branching,skipped,,,,over budget,1077,,ac,2026-11-28 17:49:45
+qft,20,heavy,10000,metal_batched,skipped,,,,over budget,1077,,ac,2026-11-28 17:49:45
+qft,20,heavy,10000,metal_branching,skipped,,,,over budget,1077,,ac,2026-11-28 17:49:45
+qft,22,heavy,1000,metal_batched,skipped,,,,over budget,1295,,ac,2026-11-28 17:49:45
+qft,22,heavy,1000,metal_branching,skipped,,,,over budget,1295,,ac,2026-11-28 17:49:45
+qft,22,heavy,10000,metal_batched,skipped,,,,over budget,1295,,ac,2026-11-28 17:49:45
+qft,22,heavy,10000,metal_branching,skipped,,,,over budget,1295,,ac,2026-11-28 17:49:45
+qft,24,heavy,1000,metal_batched,skipped,,,,over budget,1533,,ac,2026-11-28 17:49:45
+qft,24,heavy,1000,metal_branching,skipped,,,,over budget,1533,,ac,2026-11-28 17:49:45
+qft,24,heavy,10000,metal_batched,skipped,,,,over budget,1533,,ac,2026-11-28 17:49:45
+qft,24,heavy,10000,metal_branching,skipped,,,,over budget,1533,,ac,2026-11-28 17:49:45

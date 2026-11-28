@@ -1,7 +1,7 @@
 # aer-metal usage
 
-GPU statevector simulator for Apple Silicon (Metal), ported from Qiskit Aer's
-statevector simulator. The GPU state is **complex64** (Apple GPUs have no FP64):
+GPU quantum circuit simulator for Apple Silicon (Metal), ported from Qiskit Aer's
+statevector simulator and its noise simulation (trajectories and density matrix). The GPU state is **complex64** (Apple GPUs have no FP64):
 expect amplitude errors around 1e-7 to 1e-6 and fidelity ~1 - 1e-6 against Aer's
 double precision.
 
@@ -36,8 +36,11 @@ Supported:
   `save_expectation_value(_variance)`, `save_density_matrix`, including the
   `pershot=` / `conditional=` variants
 - Qiskit primitives via `BackendSamplerV2(backend=MetalSimulator())`
-- options (Aer names): `fusion_enable`, `fusion_threshold` (14),
-  `fusion_max_qubit` (default `None`: 2 when blocking is on, else 5 as in Aer),
+- options (Aer names): `method` (`automatic` (default), `statevector`,
+  `density_matrix`), `noise_model`, `fusion_enable`, `fusion_threshold` (default
+  `None`: 14 for the statevector, 7 for the density matrix, as in Aer),
+  `fusion_max_qubit` (default `None`: statevector 2 when blocking is on, else 5 as in
+  Aer; density matrix 2),
   `fusion_cost_factor` (1.8), `shot_branching_enable`,
   `shot_branching_max_branches`. Unknown Aer tuning options are ignored.
 - aer-metal options: `blocking_enable` (True), `blocking_qubits` (12, max 12).
@@ -50,8 +53,40 @@ Supported:
   off with `blocking_enable=False` to get one GPU pass per (fused) gate, as in
   Aer's GPU path.
 
-Not supported: noise models (raises `NotImplementedError`), `method` other
-than `statevector`, `precision="double"`, legacy `c_if`.
+Not supported: `method` other than `automatic`, `statevector` and
+`density_matrix`, `precision="double"`, legacy `c_if`, non-local noise errors
+(these raise `NotImplementedError` or `ValueError`).
+
+## Noise
+
+```python
+from qiskit_aer.noise import NoiseModel, depolarizing_error, ReadoutError
+nm = NoiseModel()
+nm.add_all_qubit_quantum_error(depolarizing_error(1e-3, 1), ["rz", "sx", "x"])
+nm.add_all_qubit_quantum_error(depolarizing_error(1e-2, 2), ["cx"])
+nm.add_all_qubit_readout_error(ReadoutError([[0.98, 0.02], [0.02, 0.98]]))
+
+backend = MetalSimulator(noise_model=nm)          # as AerSimulator(noise_model=nm)
+counts = backend.run(transpile(qc, backend), shots=10000).result().get_counts()
+```
+
+- The `NoiseModel` is used as it is (no conversion). `transpile(qc, backend)` targets
+  the noise model's basis gates, as with Aer.
+- `method="automatic"` (default) follows Aer's rule: density matrix when the
+  circuit has quantum errors, < 30 qubits, shots > 2^n and only instructions a
+  density matrix supports; else statevector trajectories.
+- `method="statevector"`: trajectories. Up to `batched_shots_gpu_max_qubits` (16)
+  qubits, many trajectories share one GPU buffer (`batched_shots_gpu=True`,
+  `batched_shots_gpu_max_batch=None` = from shots and a 512 MiB budget); control
+  flow and larger circuits use shot branching. Counts do not depend on the batch
+  size; they match Aer within shot noise but are not bit-identical for a seed.
+- `method="density_matrix"`: exact probabilities, up to 16 qubits on a 128 GB
+  machine. At 10-14 qubits it is often faster than trajectories even with fewer
+  shots than 2^n (bench/RESULTS_n5.md). It also runs `initialize` (Aer rejects it).
+- Result metadata: `method`, `noise` (`ideal` / `readout` / `kraus` / `circuit` /
+  `superop`), `batched_shots`, `batch_size`, `batch_rounds`.
+- Supported and unsupported noise features: README "Noise" and
+  docs/NOISE_DESIGN.md.
 
 ## Statevector only
 

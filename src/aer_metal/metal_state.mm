@@ -30,6 +30,12 @@ struct Context {
   id<MTLLibrary> lib = nil;
   std::unordered_map<std::string, id<MTLComputePipelineState>> pso;
   std::mutex mu;
+  // The one state that may hold an open (uncommitted) command buffer. A queue
+  // allows only a bounded number of uncompleted command buffers (64 by
+  // default); with many live states (shot branching) each holding an open one,
+  // [queue commandBuffer] blocked forever. Starting to encode on another state
+  // commits this one's work first.
+  void *active = nullptr;
 
   static Context &get() {
     static Context *ctx = new Context();  // never destroyed (process lifetime)
@@ -119,6 +125,8 @@ struct StateVector::Impl {
 
   id<MTLComputeCommandEncoder> encoder() {
     if (!enc) {
+      if (ctx.active && ctx.active != this) static_cast<Impl *>(ctx.active)->flush();
+      ctx.active = this;
       // no autorelease pool on the Python thread: drain ours so command buffers
       // (which retain the state buffer) are freed once completed
       @autoreleasepool {
@@ -134,6 +142,7 @@ struct StateVector::Impl {
   // buffer (and every buffer it references) leaked (measured: 4 MiB per
   // probabilities() call).
   void flush() {
+    if (ctx.active == this) ctx.active = nullptr;
     if (!enc) return;
     @autoreleasepool {
       [enc endEncoding];
@@ -585,6 +594,43 @@ double StateVector::expval_pauli(uint64_t x_mask, uint64_t z_mask, uint32_t num_
   }
 }
 
+std::vector<cdouble> StateVector::reduced_density_matrix(const reg_t &qubits) {
+  ARPool arp_;
+  check_qubits(n_, qubits, {});
+  const uint32_t K = (uint32_t)qubits.size();
+  if (K < 1 || K > 3) throw std::invalid_argument("aer_metal: reduced_density_matrix needs 1..3 qubits");
+  Params prm = make_params(qubits, {});
+  prm.cmask = 0;
+  const uint64_t groups = 1ull << (n_ - K);
+  const uint64_t nthreads = std::min<uint64_t>(groups, 1ull << 16);
+  prm.L = groups / nthreads;
+  const uint32_t D = 1u << K, NT = D * (D + 1) / 2;
+  id<MTLBuffer> out = [impl_->ctx.dev newBufferWithLength:nthreads * NT * sizeof(float) * 2
+                                                  options:MTLResourceStorageModeShared];
+  auto p = impl_->ctx.pipeline("rdm_partial" + std::to_string(K));
+  id<MTLComputeCommandEncoder> e = impl_->encoder();
+  [e setBuffer:impl_->buf offset:0 atIndex:0];
+  [e setBytes:&prm length:sizeof(prm) atIndex:1];
+  [e setBuffer:out offset:0 atIndex:2];
+  impl_->dispatch(p, nthreads, std::min<uint32_t>(64, impl_->default_tg(p)));
+  impl_->sync();
+  const float *o = (const float *)out.contents;
+  std::vector<double> re(NT, 0.0), im(NT, 0.0);
+  for (uint64_t t = 0; t < nthreads; t++)
+    for (uint32_t i = 0; i < NT; i++) {
+      re[i] += o[2 * (t * NT + i)];
+      im[i] += o[2 * (t * NT + i) + 1];
+    }
+  std::vector<cdouble> rho(D * D);
+  uint32_t i = 0;
+  for (uint32_t r = 0; r < D; r++)
+    for (uint32_t c = r; c < D; c++, i++) {
+      rho[r * D + c] = cdouble(re[i], im[i]);
+      rho[c * D + r] = cdouble(re[i], -im[i]);
+    }
+  return rho;
+}
+
 std::vector<uint64_t> StateVector::sample_sorted(const std::vector<double> &rnds) {
   ARPool arp_;
   const uint64_t N = size();
@@ -645,6 +691,272 @@ std::vector<uint64_t> StateVector::sample_sorted(const std::vector<double> &rnds
   // float rounding: total may be slightly < 1; assign leftovers to the last
   // index with non-zero probability.
   while (r < rnds.size()) res[r++] = last_nonzero;
+  return res;
+}
+
+// --- batched trajectories ------------------------------------------------------
+
+namespace {
+struct BPauliHost {
+  uint64_t x, z;
+  float ph[2];
+  uint64_t pad;
+};
+static_assert(sizeof(BPauliHost) == 32, "BPauli layout");
+}  // namespace
+
+static uint64_t batch_count(uint32_t n, uint32_t nlow) {
+  if (nlow == 0 || nlow > n) throw std::invalid_argument("aer_metal: bad nlow for batched op");
+  return 1ull << (n - nlow);
+}
+
+void StateVector::copy_tiled(StateVector &src) {
+  ARPool arp_;
+  if (src.n_ > n_) throw std::invalid_argument("aer_metal: copy_tiled source is larger");
+  if (&src == this) return;
+  src.impl_->flush();
+  uint64_t mask = (1ull << src.n_) - 1ull;
+  auto p = impl_->ctx.pipeline("tile_copy");
+  id<MTLComputeCommandEncoder> e = impl_->encoder();
+  [e setBuffer:impl_->buf offset:0 atIndex:0];
+  [e setBuffer:src.impl_->buf offset:0 atIndex:1];
+  [e setBytes:&mask length:sizeof(mask) atIndex:2];
+  impl_->dispatch(p, size(), impl_->default_tg(p));
+}
+
+void StateVector::apply_batched_mat(const reg_t &qubits, uint32_t nlow, const cdouble *table,
+                                    uint32_t ntab, const int32_t *idx, const double *scale) {
+  ARPool arp_;
+  const uint64_t B = batch_count(n_, nlow);
+  check_qubits(nlow, qubits, {});
+  const uint32_t K = (uint32_t)qubits.size();
+  if (K < 1 || K > 4) throw std::invalid_argument("aer_metal: batched matrix needs 1..4 qubits");
+  if (ntab == 0) return;
+  const uint64_t D = 1ull << K;
+  for (uint64_t s = 0; s < B; s++)
+    if (idx[s] >= (int32_t)ntab) throw std::invalid_argument("aer_metal: batched matrix index");
+  Params prm = make_params(qubits, {});
+  prm.logS = nlow;
+  std::vector<cfloat> m(ntab * D * D);
+  for (uint64_t i = 0; i < m.size(); i++)
+    m[i] = cfloat((float)table[i].real(), (float)table[i].imag());
+  std::vector<float> sc(B);
+  for (uint64_t s = 0; s < B; s++) sc[s] = (float)scale[s];
+  auto p = impl_->ctx.pipeline("bmat" + std::to_string(K));
+  id<MTLComputeCommandEncoder> e = impl_->encoder();
+  [e setBuffer:impl_->buf offset:0 atIndex:0];
+  [e setBytes:&prm length:sizeof(prm) atIndex:1];
+  impl_->bind_data(e, m.data(), m.size() * sizeof(cfloat), 2);
+  impl_->bind_data(e, idx, B * sizeof(int32_t), 3);
+  impl_->bind_data(e, sc.data(), B * sizeof(float), 4);
+  impl_->dispatch(p, size() >> K, impl_->default_tg(p));
+}
+
+struct BProbHost {
+  uint32_t logC, pad0;
+  uint64_t qbit[4];
+};
+struct BSelHost {
+  uint32_t G, M;
+};
+
+void StateVector::apply_batched_reset(const reg_t &qubits, uint32_t nlow, const double *u) {
+  ARPool arp_;
+  const uint64_t B = batch_count(n_, nlow);
+  check_qubits(nlow, qubits, {});
+  const uint32_t M = (uint32_t)qubits.size();
+  if (M < 1 || M > 4) throw std::invalid_argument("aer_metal: batched reset needs 1..4 qubits");
+  const uint64_t D = 1ull << M;
+  // chunk of at most 2^14 amplitudes per threadgroup; depends on nlow only
+  const uint32_t logC = std::min<uint32_t>(nlow, 14);
+  const uint64_t G = 1ull << (nlow - logC);
+  BProbHost bp;
+  std::memset(&bp, 0, sizeof(bp));
+  bp.logC = logC;
+  for (uint32_t b = 0; b < M; b++) bp.qbit[b] = 1ull << qubits[b];
+  BSelHost bs{(uint32_t)G, M};
+  std::vector<float> uf(B);
+  for (uint64_t s = 0; s < B; s++) uf[s] = u[s] < 0.0 ? -1.0f : (float)u[s];
+  id<MTLDevice> dev = impl_->ctx.dev;
+  id<MTLBuffer> part = [dev newBufferWithLength:B * G * D * sizeof(float)
+                                        options:MTLResourceStorageModeShared];
+  id<MTLBuffer> ib = [dev newBufferWithLength:B * sizeof(int32_t)
+                                      options:MTLResourceStorageModeShared];
+  id<MTLBuffer> sb = [dev newBufferWithLength:B * sizeof(float)
+                                      options:MTLResourceStorageModeShared];
+  // 1. per-chunk outcome histograms
+  auto p1 = impl_->ctx.pipeline("bprob_partial" + std::to_string(M));
+  uint32_t tg = (uint32_t)std::min<uint64_t>({256, (uint64_t)p1.maxTotalThreadsPerThreadgroup,
+                                              1ull << logC});
+  tg = floor_pow2(tg);
+  id<MTLComputeCommandEncoder> e = impl_->encoder();
+  [e setComputePipelineState:p1];
+  [e setBuffer:impl_->buf offset:0 atIndex:0];
+  [e setBytes:&bp length:sizeof(bp) atIndex:1];
+  [e setBuffer:part offset:0 atIndex:2];
+  [e dispatchThreadgroups:MTLSizeMake(B * G, 1, 1) threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
+  if (++impl_->pending >= FLUSH_EVERY) impl_->flush();
+  // 2. per-trajectory outcome + scale
+  auto p2 = impl_->ctx.pipeline("bselect");
+  e = impl_->encoder();
+  [e setBuffer:part offset:0 atIndex:0];
+  [e setBytes:&bs length:sizeof(bs) atIndex:1];
+  impl_->bind_data(e, uf.data(), B * sizeof(float), 2);
+  [e setBuffer:ib offset:0 atIndex:3];
+  [e setBuffer:sb offset:0 atIndex:4];
+  impl_->dispatch(p2, B, std::min<uint32_t>(64, impl_->default_tg(p2)));
+  // 3. |0><o| / sqrt(p_o) per trajectory
+  std::vector<cfloat> tab(D * D * D, cfloat(0.0f, 0.0f));
+  for (uint64_t o = 0; o < D; o++) tab[o * D * D + o] = cfloat(1.0f, 0.0f);  // row 0, col o
+  Params prm = make_params(qubits, {});
+  prm.logS = nlow;
+  auto p3 = impl_->ctx.pipeline("bmat" + std::to_string(M));
+  e = impl_->encoder();
+  [e setBuffer:impl_->buf offset:0 atIndex:0];
+  [e setBytes:&prm length:sizeof(prm) atIndex:1];
+  impl_->bind_data(e, tab.data(), tab.size() * sizeof(cfloat), 2);
+  [e setBuffer:ib offset:0 atIndex:3];
+  [e setBuffer:sb offset:0 atIndex:4];
+  impl_->dispatch(p3, size() >> M, impl_->default_tg(p3));
+}
+
+void StateVector::apply_batched_pauli(uint32_t nlow, const uint64_t *x, const uint64_t *z,
+                                      const cdouble *ph) {
+  ARPool arp_;
+  const uint64_t B = batch_count(n_, nlow);
+  const uint64_t lowmask = (1ull << nlow) - 1ull;
+  std::vector<BPauliHost> q(B);
+  for (uint64_t s = 0; s < B; s++) {
+    if ((x[s] | z[s]) & ~lowmask) throw std::invalid_argument("aer_metal: batched pauli mask");
+    q[s] = {x[s], z[s], {(float)ph[s].real(), (float)ph[s].imag()}, 0};
+  }
+  auto p = impl_->ctx.pipeline("bpauli");
+  id<MTLComputeCommandEncoder> e = impl_->encoder();
+  [e setBuffer:impl_->buf offset:0 atIndex:0];
+  [e setBytes:&nlow length:sizeof(nlow) atIndex:1];
+  impl_->bind_data(e, q.data(), B * sizeof(BPauliHost), 2);
+  impl_->dispatch(p, size(), impl_->default_tg(p));
+}
+
+void StateVector::apply_batched_project(uint32_t nlow, uint64_t qmask, const uint64_t *pat) {
+  ARPool arp_;
+  const uint64_t B = batch_count(n_, nlow);
+  if (qmask >> nlow) throw std::invalid_argument("aer_metal: batched projection mask");
+  auto p = impl_->ctx.pipeline("bproject");
+  id<MTLComputeCommandEncoder> e = impl_->encoder();
+  [e setBuffer:impl_->buf offset:0 atIndex:0];
+  [e setBytes:&nlow length:sizeof(nlow) atIndex:1];
+  [e setBytes:&qmask length:sizeof(qmask) atIndex:2];
+  impl_->bind_data(e, pat, B * sizeof(uint64_t), 3);
+  impl_->dispatch(p, size(), impl_->default_tg(p));
+}
+
+std::vector<cdouble> StateVector::batched_rdm(const reg_t &qubits, uint32_t nlow) {
+  ARPool arp_;
+  const uint64_t B = batch_count(n_, nlow);
+  check_qubits(nlow, qubits, {});
+  const uint32_t K = (uint32_t)qubits.size();
+  if (K < 1 || K > 3) throw std::invalid_argument("aer_metal: batched_rdm needs 1..3 qubits");
+  Params prm = make_params(qubits, {});
+  const uint64_t G = 1ull << (nlow - K);  // groups per trajectory
+  uint64_t T = std::max<uint64_t>(1, (1ull << 16) / B);
+  T = std::min<uint64_t>(T, G);
+  uint32_t logT = 0;
+  while ((1ull << (logT + 1)) <= T) logT++;
+  T = 1ull << logT;
+  prm.logS = logT;
+  prm.L = G / T;
+  const uint32_t D = 1u << K, NT = D * (D + 1) / 2;
+  const uint64_t nthreads = B * T;
+  id<MTLBuffer> out = [impl_->ctx.dev newBufferWithLength:nthreads * NT * sizeof(float) * 2
+                                                  options:MTLResourceStorageModeShared];
+  auto p = impl_->ctx.pipeline("brdm_partial" + std::to_string(K));
+  id<MTLComputeCommandEncoder> e = impl_->encoder();
+  [e setBuffer:impl_->buf offset:0 atIndex:0];
+  [e setBytes:&prm length:sizeof(prm) atIndex:1];
+  [e setBuffer:out offset:0 atIndex:2];
+  impl_->dispatch(p, nthreads, std::min<uint32_t>(64, impl_->default_tg(p)));
+  impl_->sync();
+  const float *o = (const float *)out.contents;
+  std::vector<cdouble> rho(B * D * D);
+  std::vector<double> re(NT), im(NT);
+  for (uint64_t s = 0; s < B; s++) {
+    std::fill(re.begin(), re.end(), 0.0);
+    std::fill(im.begin(), im.end(), 0.0);
+    for (uint64_t t = s * T; t < (s + 1) * T; t++)
+      for (uint32_t i = 0; i < NT; i++) {
+        re[i] += o[2 * (t * NT + i)];
+        im[i] += o[2 * (t * NT + i) + 1];
+      }
+    cdouble *r0 = rho.data() + s * D * D;
+    uint32_t i = 0;
+    for (uint32_t r = 0; r < D; r++)
+      for (uint32_t c = r; c < D; c++, i++) {
+        r0[r * D + c] = cdouble(re[i], im[i]);
+        r0[c * D + r] = cdouble(re[i], -im[i]);
+      }
+  }
+  return rho;
+}
+
+std::vector<uint64_t> StateVector::sample_batched(uint32_t nlow, const std::vector<double> &u) {
+  ARPool arp_;
+  const uint64_t B = batch_count(n_, nlow);
+  if (u.size() != B) throw std::invalid_argument("aer_metal: sample_batched needs one u per trajectory");
+  const uint64_t M = 1ull << nlow;  // amplitudes per trajectory
+  constexpr uint64_t C = 4096;      // SAMPLE_CHUNK in kernels.metal
+  std::vector<float> cs;
+  if (M >= C) {  // GPU chunk sums, so the host scans one chunk per trajectory
+    const uint64_t nch = size() / C;
+    id<MTLBuffer> out = [impl_->ctx.dev newBufferWithLength:nch * sizeof(float)
+                                                    options:MTLResourceStorageModeShared];
+    auto p = impl_->ctx.pipeline("chunk_sums");
+    id<MTLComputeCommandEncoder> e = impl_->encoder();
+    [e setComputePipelineState:p];
+    [e setBuffer:impl_->buf offset:0 atIndex:0];
+    [e setBuffer:out offset:0 atIndex:1];
+    uint32_t tg = floor_pow2(std::min<uint64_t>(256, p.maxTotalThreadsPerThreadgroup));
+    [e dispatchThreadgroups:MTLSizeMake(nch, 1, 1) threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
+    impl_->sync();
+    const float *o = (const float *)out.contents;
+    cs.assign(o, o + nch);
+  } else {
+    impl_->sync();
+  }
+  const cfloat *d = (const cfloat *)impl_->buf.contents;
+  const uint64_t chunk = M >= C ? C : M, cpt = M / chunk;  // chunks per trajectory
+  std::vector<uint64_t> res(B);
+  for (uint64_t s = 0; s < B; s++) {
+    const cfloat *ds = d + s * M;
+    double total = 0.0;
+    if (M >= C) {
+      for (uint64_t c = 0; c < cpt; c++) total += cs[s * cpt + c];
+    } else {
+      for (uint64_t i = 0; i < M; i++) total += (double)std::norm(ds[i]);
+    }
+    const double target = u[s] * total;
+    double acc = 0.0;
+    uint64_t found = M, last_nz = 0;
+    for (uint64_t c = 0; c < cpt && found == M; c++) {
+      const double cp = (M >= C) ? (double)cs[s * cpt + c] : total;
+      if (M >= C && acc + cp <= target) {
+        acc += cp;
+        if (cp > 0) last_nz = (c + 1) * chunk - 1;
+        continue;
+      }
+      for (uint64_t i = c * chunk; i < (c + 1) * chunk; i++) {
+        double pi = (double)std::norm(ds[i]);
+        if (pi > 0) last_nz = i;
+        acc += pi;
+        if (target < acc) {
+          found = i;
+          break;
+        }
+      }
+    }
+    // float rounding: leftovers go to the last amplitude with non-zero weight
+    res[s] = found < M ? found : last_nz;
+  }
   return res;
 }
 

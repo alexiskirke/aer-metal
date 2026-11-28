@@ -95,6 +95,16 @@ NB_MODULE(_core, m) {
              return nb::ndarray<nb::numpy, double, nb::ndim<1>>(buf, {r.size()}, owner);
            },
            nb::arg("qubits"))
+      .def("reduced_density_matrix",
+           [](StateVector &s, const reg_t &q) {
+             std::vector<cdouble> r = s.reduced_density_matrix(q);
+             size_t D = size_t(1) << q.size();
+             cdouble *buf = new cdouble[r.size()];
+             std::copy(r.begin(), r.end(), buf);
+             nb::capsule owner(buf, [](void *p) noexcept { delete[] (cdouble *)p; });
+             return nb::ndarray<nb::numpy, cdouble, nb::ndim<2>>(buf, {D, D}, owner);
+           },
+           nb::arg("qubits"))
       .def("norm", &StateVector::norm)
       .def("expval_pauli", &StateVector::expval_pauli, nb::arg("x_mask"), nb::arg("z_mask"),
            nb::arg("num_y"))
@@ -108,6 +118,68 @@ NB_MODULE(_core, m) {
                                                                        nb::handle());
            },
            nb::rv_policy::reference_internal)
+      .def("copy_tiled", &StateVector::copy_tiled, nb::arg("src"))
+      .def("apply_batched_mat",
+           [](StateVector &s, const reg_t &q, uint32_t nlow,
+              nb::ndarray<const cdouble, nb::ndim<3>, nb::c_contig, nb::device::cpu> tab,
+              nb::ndarray<const int32_t, nb::ndim<1>, nb::c_contig, nb::device::cpu> idx,
+              nb::ndarray<const double, nb::ndim<1>, nb::c_contig, nb::device::cpu> scale) {
+             size_t D = size_t(1) << q.size();
+             if (tab.shape(1) != D || tab.shape(2) != D)
+               throw std::invalid_argument("matrix table shape does not match number of qubits");
+             uint64_t B = s.size() >> nlow;
+             if (idx.shape(0) != B || scale.shape(0) != B)
+               throw std::invalid_argument("need one index and scale per trajectory");
+             s.apply_batched_mat(q, nlow, tab.data(), (uint32_t)tab.shape(0), idx.data(),
+                                 scale.data());
+           },
+           nb::arg("qubits"), nb::arg("nlow"), nb::arg("table"), nb::arg("idx"), nb::arg("scale"))
+      .def("apply_batched_pauli",
+           [](StateVector &s, uint32_t nlow,
+              nb::ndarray<const uint64_t, nb::ndim<1>, nb::c_contig, nb::device::cpu> x,
+              nb::ndarray<const uint64_t, nb::ndim<1>, nb::c_contig, nb::device::cpu> z,
+              CArr1 ph) {
+             uint64_t B = s.size() >> nlow;
+             if (x.shape(0) != B || z.shape(0) != B || ph.shape(0) != B)
+               throw std::invalid_argument("need one x, z, phase per trajectory");
+             s.apply_batched_pauli(nlow, x.data(), z.data(), ph.data());
+           },
+           nb::arg("nlow"), nb::arg("x"), nb::arg("z"), nb::arg("phase"))
+      .def("apply_batched_project",
+           [](StateVector &s, uint32_t nlow, uint64_t qmask,
+              nb::ndarray<const uint64_t, nb::ndim<1>, nb::c_contig, nb::device::cpu> pat) {
+             if (pat.shape(0) != (s.size() >> nlow))
+               throw std::invalid_argument("need one pattern per trajectory");
+             s.apply_batched_project(nlow, qmask, pat.data());
+           },
+           nb::arg("nlow"), nb::arg("qmask"), nb::arg("pattern"))
+      .def("apply_batched_reset",
+           [](StateVector &s, const reg_t &q, uint32_t nlow,
+              nb::ndarray<const double, nb::ndim<1>, nb::c_contig, nb::device::cpu> u) {
+             if (u.shape(0) != (s.size() >> nlow))
+               throw std::invalid_argument("need one uniform per trajectory");
+             s.apply_batched_reset(q, nlow, u.data());
+           },
+           nb::arg("qubits"), nb::arg("nlow"), nb::arg("u"))
+      .def("batched_rdm",
+           [](StateVector &s, const reg_t &q, uint32_t nlow) {
+             std::vector<cdouble> r = s.batched_rdm(q, nlow);
+             size_t D = size_t(1) << q.size(), B = r.size() / (D * D);
+             cdouble *buf = new cdouble[r.size()];
+             std::copy(r.begin(), r.end(), buf);
+             nb::capsule owner(buf, [](void *p) noexcept { delete[] (cdouble *)p; });
+             return nb::ndarray<nb::numpy, cdouble, nb::ndim<3>>(buf, {B, D, D}, owner);
+           },
+           nb::arg("qubits"), nb::arg("nlow"))
+      .def("sample_batched",
+           [](StateVector &s, uint32_t nlow, const std::vector<double> &u) {
+             std::vector<uint64_t> r = s.sample_batched(nlow, u);
+             uint64_t *buf = new uint64_t[r.size()];
+             std::copy(r.begin(), r.end(), buf);
+             nb::capsule owner(buf, [](void *p) noexcept { delete[] (uint64_t *)p; });
+             return nb::ndarray<nb::numpy, uint64_t, nb::ndim<1>>(buf, {r.size()}, owner);
+           },
+           nb::arg("nlow"), nb::arg("u"))
       .def("flush", &StateVector::flush)
       .def("synchronize", &StateVector::synchronize);
 }

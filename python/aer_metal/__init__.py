@@ -18,4 +18,4 @@ def __getattr__(name):
 
 __all__ = ["MetalStateVector", "MetalSimulator", "apply_circuit", "metal_statevector", "metal_state_array",
            "device_info", "_core"]
-__version__ = "0.1.0a1"
+__version__ = "0.2.0a1"

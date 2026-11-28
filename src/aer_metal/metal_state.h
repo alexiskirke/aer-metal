@@ -90,11 +90,40 @@ public:
   // <psi| i^{ny} X^x Z^z |psi> real part (x_mask, z_mask over all qubits;
   // Y bits set in both masks and counted in num_y).
   double expval_pauli(uint64_t x_mask, uint64_t z_mask, uint32_t num_y);
+  // Reduced density matrix of 1..3 qubits: D x D row-major, rho[r*D + c],
+  // index bit b <-> qubits[b].
+  std::vector<cdouble> reduced_density_matrix(const reg_t &qubits);
   // Sample basis indices: rnds must be sorted ascending in [0, 1). Host scan
   // over unified memory in double precision (Aer's CPU sample_measure).
   std::vector<uint64_t> sample_sorted(const std::vector<double> &rnds);
   // GPU copy of another state of the same size.
   void copy_from(StateVector &other);
+
+  // --- batched trajectories: this state holds B = 2^(n - nlow) trajectories of
+  // an nlow-qubit circuit, trajectory s = index >> nlow (see kernels.metal).
+  // dst[i] = src[i mod 2^src.n] (src.n <= n).
+  void copy_tiled(StateVector &src);
+  // trajectory s: scale[s] * table[idx[s]] on `qubits` (all < nlow); idx < 0 = skip.
+  // table holds ntab row-major D x D matrices (K = qubits.size() <= 4).
+  void apply_batched_mat(const reg_t &qubits, uint32_t nlow, const cdouble *table,
+                         uint32_t ntab, const int32_t *idx, const double *scale);
+  // trajectory s: ph[s] * X^x[s] Z^z[s] (masks over the low nlow bits).
+  void apply_batched_pauli(uint32_t nlow, const uint64_t *x, const uint64_t *z,
+                           const cdouble *ph);
+  // trajectory s: zero every amplitude whose qmask bits differ from pat[s]
+  // (pat[s] with bit 63 set: trajectory s is left unchanged).
+  void apply_batched_project(uint32_t nlow, uint64_t qmask, const uint64_t *pat);
+  // trajectory s with u[s] >= 0: reset `qubits` (1..4, all < nlow) to |0..0>
+  // by Aer's measure-and-flip, entirely on the GPU: per-trajectory marginal
+  // probabilities, outcome o by inverse CDF at u[s], then |0><o| / sqrt(p_o).
+  // u[s] < 0 leaves trajectory s unchanged. No host synchronisation.
+  void apply_batched_reset(const reg_t &qubits, uint32_t nlow, const double *u);
+  // per-trajectory reduced density matrices of 1..3 qubits: B blocks of D x D
+  // row-major (index bit b <-> qubits[b]).
+  std::vector<cdouble> batched_rdm(const reg_t &qubits, uint32_t nlow);
+  // one basis index per trajectory (low nlow bits): inverse CDF of trajectory
+  // s's |psi|^2 at u[s] * norm_s, scanned in double (u in [0, 1)).
+  std::vector<uint64_t> sample_batched(uint32_t nlow, const std::vector<double> &u);
 
   void flush();        // commit pending work (non-blocking)
   void synchronize();  // flush + wait
