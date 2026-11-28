@@ -1,0 +1,63 @@
+[build-system]
+requires = ["scikit-build-core>=0.11", "nanobind>=2.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "aer-metal"
+version = "0.1.0a1"
+description = "Qiskit Aer's statevector simulator ported to Apple Metal (Apple Silicon GPU, complex64)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Alexis Kirke" }]
+keywords = ["quantum", "qiskit", "simulator", "statevector", "metal", "gpu", "apple-silicon"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS :: MacOS X",
+    "Environment :: GPU",
+    "Programming Language :: C++",
+    "Programming Language :: Objective C",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = ["numpy>=1.24", "qiskit>=2.0"]
+
+[project.optional-dependencies]
+test = ["pytest>=7", "qiskit-aer>=0.15", "scipy"]
+
+[project.urls]
+Homepage = "https://github.com/alexiskirke/aer-metal"
+Source = "https://github.com/alexiskirke/aer-metal"
+Issues = "https://github.com/alexiskirke/aer-metal/issues"
+Changelog = "https://github.com/alexiskirke/aer-metal/blob/main/CHANGELOG.md"
+
+[tool.scikit-build]
+minimum-version = "0.11"
+build-dir = "build/{wheel_tag}"
+wheel.packages = ["python/aer_metal"]
+# One abi3 wheel for CPython >= 3.12 (nanobind STABLE_ABI); 3.11 gets a cp311 wheel.
+wheel.py-api = "cp312"
+cmake.build-type = "Release"
+editable.rebuild = true
+editable.verbose = false
+# Apple Silicon only. Some cmake/uv builds on macOS are x86_64; force arm64.
+cmake.define = { CMAKE_OSX_ARCHITECTURES = "arm64", CMAKE_OSX_DEPLOYMENT_TARGET = "13.0" }
+sdist.exclude = [
+    "reference/", "logs/", "build/", "dist/", ".venv/", "watch/", "bench/", "tools/", ".github/",
+    "/[A-Z]*", "**/__pycache__/", "*.so",
+]
+# root files are allow-listed: only these upper-case files go into the sdist
+sdist.include = [
+    "/CMakeLists.txt", "/LICENSE", "/NOTICE", "/README.md", "/CHANGELOG.md",
+    "tools/build.sh", "tools/big_check.py",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

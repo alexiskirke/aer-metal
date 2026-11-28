@@ -1,0 +1,16 @@
+aer-metal
+=========
+
+This project contains code ported from Qiskit Aer
+(https://github.com/Qiskit/qiskit-aer, commit cb25c05),
+Copyright IBM 2018-2024, licensed under the Apache License, Version 2.0.
+
+Ported and modified files carry a notice saying so. In particular the GPU
+kernels in src/aer_metal/kernels.metal are rewritten from
+src/simulators/statevector/chunk/thrust_kernels.hpp, and the host dispatch in
+src/aer_metal/metal_state.mm follows
+src/simulators/statevector/qubitvector_thrust.hpp. Modifications: Metal
+Shading Language / Objective-C++ instead of CUDA/Thrust, complex64 state
+(Apple GPUs have no FP64), single GPU only.
+
+The full Apache-2.0 license text is in LICENSE.

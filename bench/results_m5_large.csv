@@ -1,0 +1,10 @@
+family,n,backend,precision,wall_s,sim_s,lower_s,reps,num_ops_in,num_ops_backend,fidelity,timestamp,gpu_util,power
+qft,31,metal,single,2.239757,2.084810,0.007303,1,572,7,,00:01:18,0,ac
+qv,31,metal,single,7.225392,7.028389,0.048819,1,5115,44,,00:01:27,0,ac
+random,31,metal,single,3.817152,3.656795,0.012247,1,1332,23,,00:01:42,0,ac
+qft,32,metal,single,4.458163,4.158317,0.007543,1,608,7,,00:01:52,0,ac
+qv,32,metal,single,16.532371,16.190822,0.049997,1,5632,50,,00:02:04,0,ac
+random,32,metal,single,7.091610,6.794644,0.011992,1,1238,20,,00:02:28,0,ac
+qft,33,metal,single,10.184478,9.607348,0.009082,1,642,7,,00:02:42,0,ac
+qv,33,metal,single,35.317346,34.680382,0.053377,1,5808,50,,00:02:59,0,ac
+random,33,metal,single,7.427472,6.848859,0.006703,1,917,10,,00:03:42,0,ac

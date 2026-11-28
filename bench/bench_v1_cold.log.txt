@@ -1,0 +1,122 @@
+family    n backend        wall_s     sim_s  lower_s reps    ops     fidelity
+# qft n=16: 176 ops after transpile (build+transpile 0.0 s)
+qft      16 metal        0.006659  0.001458 0.005087    5     60             
+qft      16 aer_double   0.018940  0.011350        -    1                    
+qft      16 aer_single   0.018444  0.011766        -    1                    
+# qft n=20: 260 ops after transpile (build+transpile 0.0 s)
+qft      20 metal        0.016870  0.006282 0.010374    5     87             
+qft      20 aer_double   0.058480  0.045617        -    1                    
+qft      20 aer_single   0.053968  0.041288        -    1                    
+# qft n=22: 308 ops after transpile (build+transpile 0.0 s)
+qft      22 metal        0.021832  0.009186 0.012443    5    102             
+qft      22 aer_double   0.150180  0.138944        -    1                    
+qft      22 aer_single   0.129735  0.117664        -    1                    
+# qft n=24: 360 ops after transpile (build+transpile 0.0 s)
+qft      24 metal        0.078954  0.064303 0.013810    5    118             
+qft      24 aer_double   0.583697  0.570642        -    1                    
+qft      24 aer_single   0.619898  0.608136        -    1                    
+# qft n=26: 416 ops after transpile (build+transpile 0.0 s)
+qft      26 metal        0.308621  0.290038 0.017918    5    135             
+qft      26 aer_double   5.920902  5.904998        -    1                    
+qft      26 aer_single   5.038425  5.024707        -    1                    
+# qv n=16: 1408 ops after transpile (build+transpile 0.0 s)
+qv       16 metal        0.073625  0.002467 0.070715    5     75             
+qv       16 aer_double   0.040977  0.008226        -    1                    
+qv       16 aer_single   0.036002  0.008455        -    1                    
+# qv n=20: 2200 ops after transpile (build+transpile 0.0 s)
+qv       20 metal        0.072238  0.009494 0.062573    5    122             
+qv       20 aer_double   0.111997  0.073668        -    1                    
+qv       20 aer_single   0.094432  0.059639        -    1                    
+# qv n=22: 2662 ops after transpile (build+transpile 0.0 s)
+qv       22 metal        0.104722  0.012933 0.092000    5    139             
+qv       22 aer_double   0.303154  0.264484        -    1                    
+qv       22 aer_single   0.328445  0.289733        -    1                    
+# qv n=24: 3168 ops after transpile (build+transpile 0.0 s)
+qv       24 metal        0.195356  0.094183 0.102586    5    172             
+qv       24 aer_double   3.259875  3.215468        -    1                    
+qv       24 aer_single   2.720440  2.676821        -    1                    
+# qv n=26: 3718 ops after transpile (build+transpile 0.0 s)
+qv       26 metal        0.553627  0.418822 0.133836    4    201             
+qv       26 aer_double  16.805024 16.756453        -    1                    
+qv       26 aer_single  14.893040 14.833590        -    1                    
+# random n=16: 663 ops after transpile (build+transpile 0.0 s)
+random   16 metal        0.030256  0.002168 0.027889    5     63             
+random   16 aer_double   0.025754  0.017086        -    1                    
+random   16 aer_single   0.026883  0.017456        -    1                    
+# random n=20: 988 ops after transpile (build+transpile 0.0 s)
+random   20 metal        0.039408  0.008318 0.030865    5     96             
+random   20 aer_double   0.079025  0.064979        -    1                    
+random   20 aer_single   0.074397  0.057564        -    1                    
+# random n=22: 693 ops after transpile (build+transpile 0.0 s)
+random   22 metal        0.027941  0.007435 0.020383    5     48             
+random   22 aer_double   0.099341  0.088813        -    1                    
+random   22 aer_single   0.092597  0.084606        -    1                    
+# random n=24: 1198 ops after transpile (build+transpile 0.0 s)
+random   24 metal        0.112574  0.072485 0.039666    5    132             
+random   24 aer_double   1.335205  1.319925        -    1                    
+random   24 aer_single   1.380183  1.364682        -    1                    
+# random n=26: 1221 ops after transpile (build+transpile 0.0 s)
+random   26 metal        0.291083  0.249910 0.042057    5    116             
+random   26 aer_double  10.082847 10.057241        -    1                    
+random   26 aer_single  10.394180 10.361174        -    1                    
+family    n backend        wall_s     sim_s  lower_s reps    ops     fidelity
+# qv n=12: 792 ops after transpile (build+transpile 0.0 s)
+qv       12 metal        0.010653  0.006850 0.003611    5    794             
+qv       12 aer_double   0.029619  0.010272        -    1                    
+qv       12 aer_single   0.015396  0.005703        -    1                    
+# qv n=14: 1078 ops after transpile (build+transpile 0.0 s)
+qv       14 metal        0.010328  0.004625 0.005548    5   1080             
+qv       14 aer_double   0.042402  0.014235        -    1                    
+qv       14 aer_single   0.039584  0.018337        -    1                    
+# qv n=17: 1496 ops after transpile (build+transpile 0.0 s)
+qv       17 metal        0.043688  0.002521 0.039349    5     83             
+qv       17 aer_double   0.044592  0.016007        -    1                    
+qv       17 aer_single   0.037498  0.017855        -    1                    
+# qv n=18: 1782 ops after transpile (build+transpile 0.0 s)
+qv       18 metal        0.060636  0.003568 0.056939    5     94             
+qv       18 aer_double   0.058865  0.030562        -    1                    
+qv       18 aer_single   0.072735  0.042457        -    1                    
+# qv n=19: 1881 ops after transpile (build+transpile 0.0 s)
+qv       19 metal        0.065097  0.002318 0.062303    5     99             
+qv       19 aer_double   0.070871  0.038822        -    1                    
+qv       19 aer_single   0.065745  0.037568        -    1                    
+# random n=12: 569 ops after transpile (build+transpile 0.0 s)
+random   12 metal        0.006958  0.005123 0.001838    5    571             
+random   12 aer_double   0.008420  0.001912        -    1                    
+random   12 aer_single   0.009600  0.003102        -    1                    
+# random n=14: 601 ops after transpile (build+transpile 0.0 s)
+random   14 metal        0.010206  0.005696 0.004067    5    603             
+random   14 aer_double   0.018070  0.011573        -    1                    
+random   14 aer_single   0.017598  0.009948        -    1                    
+# random n=17: 822 ops after transpile (build+transpile 0.0 s)
+random   17 metal        0.023109  0.002037 0.021021    5     91             
+random   17 aer_double   0.034046  0.024814        -    1                    
+random   17 aer_single   0.034671  0.025756        -    1                    
+# random n=18: 806 ops after transpile (build+transpile 0.0 s)
+random   18 metal        0.026201  0.001776 0.023680    5     64             
+random   18 aer_double   0.033594  0.026235        -    1                    
+random   18 aer_single   0.036912  0.025765        -    1                    
+# random n=19: 807 ops after transpile (build+transpile 0.0 s)
+random   19 metal        0.030296  0.004539 0.025414    5     78             
+random   19 aer_double   0.046287  0.030978        -    1                    
+random   19 aer_single   0.048239  0.037429        -    1                    
+# qft n=12: 108 ops after transpile (build+transpile 0.0 s)
+qft      12 metal        0.001812  0.001147 0.000466    5    109             
+qft      12 aer_double   0.006494  0.001033        -    1                    
+qft      12 aer_single   0.005309  0.000829        -    1                    
+# qft n=14: 140 ops after transpile (build+transpile 0.0 s)
+qft      14 metal        0.003951  0.002048 0.001707    5    141             
+qft      14 aer_double   0.009388  0.003588        -    1                    
+qft      14 aer_single   0.008883  0.003385        -    1                    
+# qft n=17: 194 ops after transpile (build+transpile 0.0 s)
+qft      17 metal        0.007962  0.001775 0.006066    5     66             
+qft      17 aer_double   0.026043  0.018596        -    1                    
+qft      17 aer_single   0.022429  0.016119        -    1                    
+# qft n=18: 216 ops after transpile (build+transpile 0.0 s)
+qft      18 metal        0.010902  0.002423 0.008364    5     73             
+qft      18 aer_double   0.032366  0.026389        -    1                    
+qft      18 aer_single   0.039693  0.029927        -    1                    
+# qft n=19: 236 ops after transpile (build+transpile 0.0 s)
+qft      19 metal        0.013235  0.003627 0.009430    5     79             
+qft      19 aer_double   0.042166  0.030757        -    1                    
+qft      19 aer_single   0.039300  0.032796        -    1                    

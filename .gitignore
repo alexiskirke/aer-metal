@@ -1,0 +1,9 @@
+reference/
+logs/
+.venv/
+build/
+*.so
+__pycache__/
+*.egg-info/
+watch/state/
+dist/

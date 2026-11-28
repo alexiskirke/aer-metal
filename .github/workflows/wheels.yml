@@ -1,0 +1,61 @@
+# Build the macOS arm64 wheels (cp311 + cp312-abi3, which covers 3.12 and 3.13) and
+# the sdist. DRAFT: runs only when started by hand (Actions tab -> Run workflow).
+#
+# GPU caveat: GitHub-hosted macOS runners are virtual machines. Metal may be
+# unavailable or paravirtualised there, so the GPU test suite is allowed to fail
+# on CI (continue-on-error). Treat a local run on real Apple Silicon as the
+# authoritative test.
+name: wheels
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: build (${{ matrix.python }})
+    runs-on: macos-14          # arm64
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          python -m twine check --strict dist/*
+      - name: Install wheel into a clean venv
+        run: |
+          python -m venv /tmp/venv
+          /tmp/venv/bin/pip install dist/*.whl pytest qiskit-aer scipy
+          cd /tmp && /tmp/venv/bin/python -c "import aer_metal; print(aer_metal.__version__)"
+      - name: GPU smoke + tests (may fail without a real GPU)
+        continue-on-error: true
+        run: |
+          cd /tmp && /tmp/venv/bin/python -c "import aer_metal; print(aer_metal.device_info())"
+          cp -R "$GITHUB_WORKSPACE/tests" /tmp/tests
+          cd /tmp && /tmp/venv/bin/python -m pytest -q tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.python }}
+          path: dist/*
+
+  smoke-313:
+    # The abi3 wheel built with 3.12 must also install and import on 3.13.
+    needs: build
+    runs-on: macos-14
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-3.12
+          path: dist
+      - run: |
+          python -m pip install dist/*abi3*.whl
+          python -c "import aer_metal; print(aer_metal.__version__)"

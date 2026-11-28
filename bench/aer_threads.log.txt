@@ -1,0 +1,51 @@
+qft n=22 threads= 1 wall=0.939s parallel_state_update=1
+qft n=22 threads= 2 wall=0.505s parallel_state_update=2
+qft n=22 threads= 6 wall=0.452s parallel_state_update=6
+qft n=22 threads=12 wall=0.486s parallel_state_update=12
+qft n=22 threads=18 wall=0.623s parallel_state_update=18
+qft n=26 threads= 1 wall=28.500s parallel_state_update=1
+qft n=26 threads= 2 wall=19.259s parallel_state_update=2
+qft n=26 threads= 6 wall=12.908s parallel_state_update=6
+qft n=26 threads=12 wall=13.808s parallel_state_update=12
+qft n=26 threads=18 wall=13.856s parallel_state_update=18
+qft n=24 aer_double default wall=1.010s
+qft n=24 aer_double {'fusion_enable': False} wall=1.490s
+qft n=24 aer_double {'fusion_max_qubit': 2} wall=4.353s
+qft n=24 aer_double {'fusion_max_qubit': 3} wall=3.914s
+qv n=24 aer_double default wall=6.745s
+qv n=24 aer_double {'fusion_enable': False} wall=41.699s
+qv n=24 aer_double {'fusion_max_qubit': 2} wall=8.740s
+qv n=24 aer_double {'fusion_max_qubit': 3} wall=7.568s
+rep 0 qft24 aer_double default wall=1.144s
+rep 1 qft24 aer_double default wall=1.948s
+rep 2 qft24 aer_double default wall=2.384s
+rep 3 qft24 aer_double default wall=3.246s
+rep 4 qft24 aer_double default wall=2.787s
+rep 5 qft24 aer_double default wall=3.130s
+after 90s idle: rep 0 qft24 aer_double wall=0.933s
+after 90s idle: rep 1 qft24 aer_double wall=1.863s
+after 90s idle: rep 2 qft24 aer_double wall=2.800s
+after 90s idle: rep 3 qft24 aer_double wall=2.623s
+after 90s idle: rep 4 qft24 aer_double wall=3.100s
+after 90s idle: rep 5 qft24 aer_double wall=2.857s
+after 90s idle: rep 6 qft24 aer_double wall=3.736s
+after 90s idle: rep 7 qft24 aer_double wall=4.739s
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+
+fresh process reps: 2.63
+fresh process reps: 2.40
+fresh process reps: 2.05
+fresh process reps: 2.61
+fresh process reps: 2.47
+after 90s idle: rep 0 qft26 metal wall=0.326s
+after 90s idle: rep 1 qft26 metal wall=0.397s
+after 90s idle: rep 2 qft26 metal wall=0.301s
+after 90s idle: rep 3 qft26 metal wall=0.304s
+after 90s idle: rep 4 qft26 metal wall=0.302s
+after 90s idle: rep 5 qft26 metal wall=0.302s
+after 90s idle: rep 6 qft26 metal wall=0.302s
+after 90s idle: rep 7 qft26 metal wall=0.306s
+after 90s idle: rep 8 qft26 metal wall=0.301s
+after 90s idle: rep 9 qft26 metal wall=0.304s
