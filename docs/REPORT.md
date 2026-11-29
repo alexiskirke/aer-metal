@@ -6,7 +6,7 @@ CUDA/Thrust to Metal, and exposes it as a Qiskit `BackendV2` (`MetalSimulator`).
 
 This report covers what works, what does not, how precise it is, and how fast it is.
 Sections 1–8 describe the noiseless simulator (0.1). Section 9 covers noise simulation, new in
-0.2.
+0.2. Section 10 compares the statevector method with MettleQ.
 All measurements were taken on one machine: an Apple M5 Max (18 CPU cores, 40-core GPU,
 128 GB unified memory), macOS 26.4, arm64 CPython 3.12.13, qiskit 2.6.2, qiskit-aer 0.18.4.
 
@@ -392,3 +392,64 @@ Quantum Volume (depth 5), wall time of `run(...).result()`:
 - Long single runs vary: the same code path at 18 qubits took 44 s and 56 s in two
   back-to-back runs. The cause was not investigated.
 
+
+## 10. Comparison with MettleQ
+
+[MettleQ](https://github.com/MonitSharma/MettleQ) is another Apple Silicon simulator for
+Qiskit (and PennyLane). Its statevector method runs on the GPU through MLX and custom Metal
+kernels. It also has a bounded matrix-product-state method, a PennyLane device and an
+adaptive CPU/GPU backend, none of which aer-metal has. Like aer-metal, it describes itself
+as alpha software. This section compares only the statevector method. Noise was not compared.
+
+### Method
+
+- Versions: aer-metal 0.2.0a1 (from PyPI) and MettleQ 0.3.1 (commit `6d55735`), with
+  qiskit 2.6.2, qiskit-aer 0.18.4 and mlx 0.32.5, on the machine described at the top of
+  this report.
+- The circuits are the ones from section 6: QFT, Quantum Volume of depth n, and random
+  circuits of depth 20, transpiled to `u, cx, cp` at optimization level 0.
+- Both simulators ran `backend.run(qc, shots=1).result()` on the circuit with
+  `measure_all()`, in complex64 on the GPU. MettleQ used
+  `MettleQBackend(method="statevector", device="gpu")`; aer-metal used `MetalSimulator()`.
+- Each simulator was warmed up first. The order alternated between circuits. Each
+  measurement waited for an idle GPU (≤ 10 % utilisation, three readings in a row) and
+  required AC power. Every row recorded 0 % GPU utilisation.
+- The time is the median of up to 5 repetitions, or of as many as fit in about 2 s.
+- Everything ran in one session, 2026-11-29 01:51–02:00.
+- Fidelity is |⟨ref|ψ⟩|² against Aer in double precision, without renormalising ψ.
+- Script: `bench/compare_mettleq.py`. Raw data: `bench/results_mettleq_compare.csv`.
+
+### Results (wall time; ratio = MettleQ / aer-metal)
+
+| qubits | QFT aer-metal | QFT MettleQ | ratio | QV aer-metal | QV MettleQ | ratio | random aer-metal | random MettleQ | ratio |
+|---|---|---|---|---|---|---|---|---|---|
+| 10 | 1.6 ms | 8.0 ms | 5.0x | 8.2 ms | 75.4 ms | 9.2x | 4.2 ms | 48.7 ms | 11.5x |
+| 12 | 2.7 ms | 9.6 ms | 3.6x | 14.7 ms | 108.4 ms | 7.4x | 9.0 ms | 74.7 ms | 8.3x |
+| 14 | 3.6 ms | 11.1 ms | 3.1x | 13.7 ms | 146.7 ms | 10.7x | 9.4 ms | 81.0 ms | 8.7x |
+| 16 | 5.6 ms | 12.4 ms | 2.2x | 19.2 ms | 192.6 ms | 10.1x | 9.9 ms | 89.2 ms | 9.0x |
+| 18 | 7.5 ms | 15.6 ms | 2.1x | 28.6 ms | 243.2 ms | 8.5x | 13.2 ms | 109.3 ms | 8.2x |
+| 20 | 16.5 ms | 14.7 ms | 0.9x | 36.3 ms | 306.8 ms | 8.5x | 25.4 ms | 137.0 ms | 5.4x |
+| 22 | 11.0 ms | 25.1 ms | 2.3x | 39.0 ms | 434.8 ms | 11.2x | 12.7 ms | 128.7 ms | 10.1x |
+| 24 | 21.3 ms | 75.8 ms | 3.6x | 72.6 ms | 767.6 ms | 10.6x | 43.9 ms | 372.5 ms | 8.5x |
+| 26 | 72.7 ms | 290.8 ms | 4.0x | 212.3 ms | 2.23 s | 10.5x | 128.9 ms | 1.15 s | 8.9x |
+| 28 | 265.7 ms | 1.44 s | 5.4x | 794.2 ms | 7.78 s | 9.8x | 458.0 ms | 3.75 s | 8.2x |
+| 30 | 1.06 s | not run | – | 3.49 s | not run | – | 1.57 s | not run | – |
+
+- **Speed.** aer-metal was faster in 29 of the 30 cells where both ran: 2.1–5.4x on QFT, 7.4–11.2x on
+  Quantum Volume and 5.4–11.5x on random circuits. In the remaining cell, QFT at 20 qubits,
+  MettleQ was faster (0.9x).
+- **Accuracy.** Both are single precision. At 24 qubits the fidelity was
+  1 − 3.6e-7 (QFT), 1 − 6.5e-5 (QV) and 1 − 3.2e-5 (random) for MettleQ, and within 2.4e-7
+  (QFT), 2.1e-7 (QV) and 1.6e-6 (random) of 1 for aer-metal. For MettleQ the loss equals
+  the drop in the state's norm. Both are well below shot noise for sampled counts.
+- **30 qubits.** MettleQ was not included in the 30-qubit sweep. In two separate single runs of
+  the 30-qubit QFT it took 611 s and 718 s, against 1.06 s for aer-metal. MLX reported a peak
+  allocation of 100 GiB for the 8 GiB state (`mx.get_peak_memory()`). On this 128 GB machine
+  that caused heavy swapping, which probably accounts for most of the time. The cause was not
+  investigated further. At 31–33 qubits, aer-metal's peak memory is the state plus about 0.2 GiB
+  (section 6).
+- An earlier MettleQ run, in a different session, was 2–3.6x slower at 26–28 qubits than
+  the numbers above. Only the same-session numbers are reported here.
+- MettleQ's design aims at different goals: execution reports, memory preflight, and
+  approximate methods for larger circuits. These numbers measure only exact statevector
+  speed on one machine.

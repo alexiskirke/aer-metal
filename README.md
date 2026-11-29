@@ -223,6 +223,13 @@ machine, its cooling and the power mode.
 - Many gates are encoded into a single command buffer, so the CPU does not make a round
   trip per gate.
 
+## Related projects
+
+[MettleQ](https://github.com/MonitSharma/MettleQ) is another Apple Silicon simulator for
+Qiskit and PennyLane. It is built on MLX and adds a matrix-product-state method and a
+PennyLane device. A same-session statevector timing comparison on one machine is in
+[docs/REPORT.md, section 10](https://github.com/alexiskirke/aer-metal/blob/main/docs/REPORT.md#10-comparison-with-mettleq).
+
 ## License
 
 Apache-2.0. Parts of this project are ported from Qiskit Aer (Apache-2.0, © IBM). See
