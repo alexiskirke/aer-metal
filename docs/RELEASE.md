@@ -75,7 +75,7 @@ gh release create v0.2.0a1 --repo alexiskirke/aer-metal --title "aer-metal 0.2.0
     dist/aer_metal-0.2.0a1-*.whl dist/aer_metal-0.2.0a1.tar.gz
 ```
 
-Until the package is on PyPI, the README points users to these release files.
+0.2.0a1 is on PyPI (uploaded with twine and an API token, `TWINE_USERNAME=__token__`, from the clean public copy); the release files are a second source.
 
 ## CI
 

@@ -25,15 +25,15 @@ If your work depends on amplitudes being accurate below about 1e-6, use Aer on t
 
 ## Install
 
-aer-metal is not on PyPI yet. Install the arm64 wheel attached to a
-[GitHub release](https://github.com/alexiskirke/aer-metal/releases) (it needs an arm64
-Python), for example:
+From [PyPI](https://pypi.org/project/aer-metal/) (macOS arm64 wheels for CPython 3.11–3.13;
+it is an alpha, hence `--pre`):
 
 ```bash
-pip install aer_metal-0.2.0a1-cp312-abi3-macosx_13_0_arm64.whl   # CPython 3.12 and 3.13
+pip install --pre aer-metal
 ```
 
-or build from source. To build from source (needs Xcode or the Command Line Tools; the Metal kernels are
+Wheels are also attached to each
+[GitHub release](https://github.com/alexiskirke/aer-metal/releases), or you can build from source. To build from source (needs Xcode or the Command Line Tools; the Metal kernels are
 compiled at runtime, so the offline Metal compiler is not required):
 
 ```bash
@@ -143,7 +143,7 @@ the batch size.
 | `method="automatic"` (the default): Aer's rule for choosing between the two | yes |
 | Non-local errors, errors on more than 5 qubits with the density matrix | no (`NotImplementedError`) |
 
-How each piece maps to Aer's code is in [docs/NOISE_DESIGN.md](docs/NOISE_DESIGN.md).
+How each piece maps to Aer's code is in [docs/NOISE_DESIGN.md](https://github.com/alexiskirke/aer-metal/blob/main/docs/NOISE_DESIGN.md).
 
 ### Noise performance
 
@@ -171,7 +171,7 @@ faster in every cell measured; the largest factors are the GPU density matrix at
 At 10–14 qubits `method="density_matrix"` is often faster than the automatic choice even
 when there are fewer shots than 2^n. All rows are in `bench/RESULTS_n5.md`.
 
-There is more in [docs/USAGE.md](docs/USAGE.md).
+There is more in [docs/USAGE.md](https://github.com/alexiskirke/aer-metal/blob/main/docs/USAGE.md).
 
 ## Performance
 
@@ -201,7 +201,7 @@ Aer run. Both were measured in the same session.
 aer-metal is faster at every measured size from 14 qubits up. At 12 qubits Aer wins
 on Quantum Volume (0.9x) and on random circuits (0.6x). At that size the fixed per-run
 costs, a few milliseconds, are larger than the simulation work. At 30 qubits aer-metal takes 1.1 s (QFT), 3.5 s (Quantum Volume) and
-1.6 s (random). The full tables are in [docs/REPORT.md](docs/REPORT.md) and
+1.6 s (random). The full tables are in [docs/REPORT.md](https://github.com/alexiskirke/aer-metal/blob/main/docs/REPORT.md) and
 `bench/RESULTS_m5.md`.
 
 **Thermal throttling caveat.** Under sustained load, Aer on the CPU slows down within
@@ -226,4 +226,4 @@ machine, its cooling and the power mode.
 ## License
 
 Apache-2.0. Parts of this project are ported from Qiskit Aer (Apache-2.0, © IBM). See
-[NOTICE](NOTICE) and [LICENSE](LICENSE).
+[NOTICE](https://github.com/alexiskirke/aer-metal/blob/main/NOTICE) and [LICENSE](https://github.com/alexiskirke/aer-metal/blob/main/LICENSE).
